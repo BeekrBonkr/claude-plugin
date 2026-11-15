@@ -2,13 +2,12 @@ import { randomBytes, createHash } from "node:crypto";
 import { spawn } from "node:child_process";
 import { chmod, lstat, mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import http from "node:http";
-import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
+import { stateDirectory } from "./platform.mjs";
 
-export const directory = resolve(process.env.WORKLOUDER_STATE_DIR
-  || join(homedir(), "Library", "Application Support", "Work Louder", "Claude Code"));
+export const directory = resolve(stateDirectory());
 const runtimeFile = join(directory, "runtime.json");
 const port = 40000 + createHash("sha256").update(directory).digest().readUInt16BE() % 9000;
 const host = "127.0.0.1";

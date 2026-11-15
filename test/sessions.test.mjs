@@ -1,17 +1,18 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { focusSession, hookEvent, newSession, Sessions } from "../src/sessions.mjs";
+import { hookEvent, Sessions } from "../src/sessions.mjs";
+import { focusSession, newSession } from "../src/terminals.mjs";
 
 const owner = { pid: 100, tty: "ttys007", started: "Tue Nov 10 12:00:00 2026" };
 const env = { TERM_PROGRAM: "Apple_Terminal" };
 const event = (name, id = "session-1", processOwner = owner, at = 100) => hookEvent(
   { session_id: id, hook_event_name: name, cwd: "/private/tmp/project", prompt: "secret", tool_input: { content: "private" } },
-  processOwner, env, at,
+  processOwner, env, at, "darwin",
 );
 
 test("Claude hooks preserve session identity and strip prompt and tool data", () => {
   const submitted = event("UserPromptSubmit");
-  assert.deepEqual(Object.keys(submitted), ["id", "event", "at", "owner", "cwd", "terminal"]);
+  assert.deepEqual(Object.keys(submitted), ["id", "event", "at", "owner", "cwd", "terminal", "target", "mux"]);
   assert.equal(submitted.terminal, "terminal");
   const raw = { session_id: "session-1", hook_event_name: "SessionStart" };
   assert.equal(hookEvent(raw, owner, { ...env, TMUX: "active" }).terminal, null);
@@ -50,7 +51,7 @@ test("navigation passes the exact verified TTY to AppleScript and refuses a reus
 
 test("sessions record which supported terminal they run in", () => {
   const raw = { session_id: "session-1", hook_event_name: "SessionStart" };
-  const terminal = (environment) => hookEvent(raw, owner, environment).terminal;
+  const terminal = (environment) => hookEvent(raw, owner, environment, 0, "darwin").terminal;
   assert.equal(terminal({ TERM_PROGRAM: "iTerm.app" }), "iterm2");
   assert.equal(terminal({ TERM_PROGRAM: "ghostty" }), "ghostty");
   assert.equal(terminal({ TERM_PROGRAM: "ghostty", STY: "screen" }), null);
@@ -74,7 +75,7 @@ test("navigation and new sessions run the script for the session's terminal", as
   assert.match(scripts[4], /application "Ghostty"/);
   assert.match(scripts[5], /new tab in targetWindow/);
   assert.deepEqual(calls[3][1].slice(2), ["/dev/ttys007", "/private/tmp/project"]);
-  await assert.rejects(focusSession({ owner, terminal: null }, async () => owner, execute), /outside Terminal, iTerm2 and Ghostty/);
+  await assert.rejects(focusSession({ owner, terminal: null }, async () => owner, execute, "darwin"), /outside the supported terminals/);
   await assert.rejects(newSession({ owner, terminal: null, cwd: "/" }, async () => owner, execute), /Select an active/);
   assert.equal(calls.length, 6);
 });

@@ -4,7 +4,7 @@ set -eu
 trap '' HUP
 
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
-state=${WORKLOUDER_STATE_DIR:-"$HOME/Library/Application Support/Work Louder/Claude Code"}
+. "$root/scripts/state-dir"
 . "${WORKLOUDER_NODE_RUNTIME:-$root/scripts/node-runtime}"
 dir="$state/runtime"
 target="$dir/v$node_version"
@@ -31,18 +31,32 @@ fail() {
   exit 1
 }
 
-# Pick the build from the hardware: a terminal under Rosetta reports x86_64 on Apple silicon.
-if [ "$(sysctl -n hw.optional.arm64 2>/dev/null || true)" = "1" ]; then
-  arch=arm64 sha=$node_sha256_arm64
-else
-  arch=x64 sha=$node_sha256_x64
-fi
-name="node-v$node_version-darwin-$arch"
+case "$(uname -s)" in
+  Darwin)
+    os=darwin
+    # Pick the build from the hardware: a terminal under Rosetta reports x86_64 on Apple silicon.
+    if [ "$(sysctl -n hw.optional.arm64 2>/dev/null || true)" = "1" ]; then arch=arm64; else arch=x64; fi
+    ;;
+  Linux)
+    os=linux
+    case "$(uname -m)" in
+      x86_64) arch=x64 ;;
+      aarch64 | arm64) arch=arm64 ;;
+      *) fail "Node.js has no download this plugin can use on $(uname -m)." ;;
+    esac
+    ;;
+  *) fail "Node.js cannot be downloaded automatically on $(uname -s)." ;;
+esac
+eval "sha=\${node_sha256_${os}_${arch}:-}"
+[ -n "$sha" ] || fail "No Node.js hash is pinned for $os-$arch."
+name="node-v$node_version-$os-$arch"
 tmp=$(mktemp -d "$dir/.download.XXXXXX")
 
 curl -fsSL --retry 2 --connect-timeout 15 --max-time 900 -o "$tmp/node.tar.xz" "$node_dist/v$node_version/$name.tar.xz" \
   || fail "Downloading Node.js from $node_dist failed."
-printf '%s  %s\n' "$sha" "$tmp/node.tar.xz" | shasum -a 256 -c - >/dev/null 2>&1 \
+# Linux ships sha256sum, macOS ships shasum.
+actual=$( (sha256sum "$tmp/node.tar.xz" 2>/dev/null || shasum -a 256 "$tmp/node.tar.xz" 2>/dev/null || true) | cut -d' ' -f1)
+[ "$actual" = "$sha" ] \
   || fail "The downloaded Node.js did not match its expected SHA-256 hash."
 tar -xf "$tmp/node.tar.xz" -C "$tmp" "$name/bin/node" "$name/LICENSE" \
   || fail "The downloaded Node.js archive could not be extracted."

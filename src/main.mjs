@@ -1,37 +1,19 @@
-import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { createInterface } from "node:readline/promises";
 import { callHelper, listen, localOrigin } from "./local.mjs";
-import { APPS, focusSession, hookEvent, newSession, readOwner, Sessions } from "./sessions.mjs";
+import { readOwner, openUrl, run } from "./platform.mjs";
+import { hookEvent, Sessions } from "./sessions.mjs";
+import { focusSession, newSession, reach } from "./terminals.mjs";
+import { canRaise } from "./windows.mjs";
 
 const AGENT = /^claude\.agent\.([1-6])$/;
 const SESSION = /^claude\.session\.(next|previous)$/;
 
-async function openBrowser(url) {
-  if (process.env.WORKLOUDER_NO_OPEN === "1") return;
-  if (process.platform !== "darwin") throw new Error("Opening setup is currently supported on macOS.");
-  const environment = { ...process.env };
-  delete environment.NODE_OPTIONS;
-  delete environment.NODE_REPL_EXTERNAL_MODULE;
-  await new Promise((resolve, reject) => {
-    const child = spawn("/usr/bin/open", [url], {
-      detached: true,
-      stdio: "ignore",
-      env: environment,
-    });
-    child.once("error", reject);
-    child.once("spawn", () => {
-      child.unref();
-      resolve();
-    });
-  });
-}
-
 async function openSetup(automatic) {
   const result = await callHelper("setup-url", { automatic }, { timeout: 1000 });
   if (!result?.url) return false;
-  await openBrowser(result.url);
+  if (process.env.WORKLOUDER_NO_OPEN !== "1") await openUrl(result.url);
   return true;
 }
 
@@ -69,6 +51,12 @@ async function serve() {
   let closed = false;
   let lastActivity = Date.now();
   let lastAction = null;
+  // Linux: whether this desktop can raise a terminal window, which decides if plain terminals are selectable.
+  let windows = false;
+  const checkWindows = async () => {
+    if (process.platform === "linux") windows = await canRaise(run).catch(() => false);
+  };
+  const reachOf = (session) => reach(session, process.platform, windows);
   const setupTokens = new Map();
   const [setupHtml, setupScript, setupStyle, layer, plugin] = await Promise.all([
     readFile(new URL("../resources/setup/index.html", import.meta.url)),
@@ -100,7 +88,7 @@ async function serve() {
         const index = AGENT.exec(identifier);
         let session = index && slots[Number(index[1]) - 1];
         if (SESSION.test(identifier)) {
-          const active = slots.filter((slot) => slot?.terminal);
+          const active = slots.filter((slot) => slot && reachOf(slot));
           const current = active.findIndex(({ id }) => id === sessions.selectedId);
           const step = identifier.endsWith(".next") ? 1 : -1;
           const offset = current < 0 && step < 0 ? 0 : current;
@@ -112,9 +100,8 @@ async function serve() {
             lastAction = "Opened a new Claude Code session.";
           } else {
             if (!session) throw new Error("No focusable Claude Code session is available.");
-            await focusSession(session);
+            lastAction = await focusSession(session);
             sessions.selectedId = session.id;
-            lastAction = `Selected ${session.owner.tty} in ${APPS[session.terminal]}.`;
             refresh();
           }
         } catch (error) {
@@ -123,6 +110,7 @@ async function serve() {
       }
     } finally {
       activeAction = false;
+      void checkWindows();
     }
   }
 
@@ -142,6 +130,7 @@ async function serve() {
     },
   });
   await device.load();
+  void checkWindows();
 
   const status = () => ({
     input: device.state,
@@ -154,7 +143,7 @@ async function serve() {
     node: { version: process.version, path: process.execPath },
     error: device.error ?? null,
     lastAction,
-    slots: sessions.status(),
+    slots: sessions.status(reachOf),
   });
   const json = (res, code, value) => {
     res.writeHead(code, { "Content-Type": "application/json" });
@@ -272,7 +261,7 @@ function printStatus(status) {
   if (status.slots.some(Boolean)) {
     console.log("Agent Keys");
     status.slots.forEach((slot, index) => {
-      if (slot) console.log(`  ${index + 1}  ${slot.name}  ${slot.state}  ${slot.tty}${slot.terminal ? "" : " (lights only)"}`);
+      if (slot) console.log(`  ${index + 1}  ${slot.name}  ${slot.state}  ${slot.tty}${{ exact: "", window: " (window only)" }[slot.reach] ?? " (lights only)"}`);
     });
   }
   if (status.lastAction) console.log(status.lastAction);

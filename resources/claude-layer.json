@@ -1,7 +1,7 @@
 {
   "id": 1,
   "name": "Claude Code",
-  "description": "Agent Keys and terminal controls for Claude Code on macOS.",
+  "description": "Agent Keys and terminal controls for Claude Code.",
   "os": [
     0
   ],

@@ -12,3 +12,17 @@
 ## Hardware acceptance
 
 Start a new Claude Code session with the real Input app running. Confirm that setup opens once, Input shows one authorization request, and `/worklouder:setup` reopens the page. Confirm the Claude Code layer on a target profile, then check the device's physical lighting and Agent Keys. Verify that the encoder sends Up, Down and Enter; the joystick switches sessions left and right; and joystick up and down send Page Up and Page Down. Repeat Agent Key and joystick switching with sessions in Terminal, iTerm2 and Ghostty open at once, including an iTerm2 split pane and a second Ghostty tab, and confirm New Chat opens in the selected session's app. Confirm Review Changes opens `/diff`, Approve sends Enter, the key beside Microphone opens New Chat, and Microphone sends Space after `/voice` is enabled. The simulated tests exercise these integration paths without changing the real device's profiles or pairing settings.
+
+# Linux validation
+
+## Passed
+
+- All 19 automated tests passed on Fedora-based Linux (x86_64, Node.js 22.22.2). They add the data folder on each platform, terminal detection from the environment, the kitty, WezTerm, Konsole and tmux command lines for selecting a session and opening a new one, and the window-raising commands for Hyprland, Sway, KDE Plasma, X11 and GNOME.
+- `scripts/install-node` downloaded Node.js 22.23.4 for linux-x64 from nodejs.org, matched the pinned SHA-256 hash and ran it.
+- A hook event sent for a real Claude Code process started the helper, which tracked the session on its `pts` terminal, and `worklouder status` listed it in Agent Key slot 1.
+
+## Not yet validated
+
+- The kitty, WezTerm, Konsole and tmux drivers and every window-raising path were checked against each project's documentation and source, but not run against the real apps.
+- Pairing, adding the layer and lighting against the Linux build of Input with a real device.
+- Linux on arm64.

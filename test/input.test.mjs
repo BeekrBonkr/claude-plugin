@@ -1,13 +1,14 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { WebSocketServer } from "ws";
 
 test("InputKit pairing, per-key lighting, layer confirmation and reconnection", async (t) => {
-  const temporary = await mkdtemp("/private/tmp/worklouder-input-test-");
+  const temporary = await mkdtemp(join(tmpdir(), "worklouder-input-test-"));
   process.env.WORKLOUDER_STATE_DIR = temporary;
   const server = new WebSocketServer({ host: "127.0.0.1", port: 0 });
   await once(server, "listening");

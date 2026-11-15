@@ -2,7 +2,7 @@
   "name": "worklouder",
   "displayName": "Work Louder",
   "version": "1.0.0",
-  "description": "Claude Code session lights and Agent Keys through Work Louder Input on macOS.",
+  "description": "Claude Code session lights and Agent Keys through Work Louder Input on macOS and Linux.",
   "author": {
     "name": "Work Louder Inc."
   },

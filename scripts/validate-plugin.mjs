@@ -40,11 +40,14 @@ assert.deepEqual(review?.keyInputs.map(({ keycode, actionType }) => [keycode, ac
 ]);
 await access(new URL("worklouder", import.meta.url), constants.X_OK);
 await access(new URL("install-node", import.meta.url), constants.X_OK);
+await access(new URL("state-dir", import.meta.url));
 const runtime = Object.fromEntries((await readFile(new URL("node-runtime", import.meta.url), "utf8"))
   .split("\n").filter((line) => line && !line.startsWith("#")).map((line) => line.split("=")));
 assert.match(runtime.node_version, /^22\.\d+\.\d+$/);
 assert.equal(runtime.node_dist, "https://nodejs.org/dist");
-for (const arch of ["arm64", "x64"]) assert.match(runtime[`node_sha256_${arch}`], /^[a-f0-9]{64}$/);
+for (const build of ["darwin_arm64", "darwin_x64", "linux_arm64", "linux_x64"]) {
+  assert.match(runtime[`node_sha256_${build}`], /^[a-f0-9]{64}$/);
+}
 await access(new URL("../skills/setup/SKILL.md", import.meta.url));
 await access(new URL("../skills/status/SKILL.md", import.meta.url));
 await access(new URL("../resources/setup/index.html", import.meta.url));

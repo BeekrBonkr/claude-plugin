@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
 import { once } from "node:events";
 import { access, chmod, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import http from "node:http";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
@@ -11,7 +12,11 @@ import { fileURLToPath } from "node:url";
 
 const launcher = fileURLToPath(new URL("../scripts/worklouder", import.meta.url));
 const version = process.versions.node;
-const arch = execFileSync("/usr/sbin/sysctl", ["-n", "hw.optional.arm64"], { encoding: "utf8" }).trim() === "1" ? "arm64" : "x64";
+// The same choice scripts/install-node makes: macOS asks the hardware, Linux asks uname.
+const os = process.platform;
+const arch = os === "darwin"
+  ? (execFileSync("/usr/sbin/sysctl", ["-n", "hw.optional.arm64"], { encoding: "utf8" }).trim() === "1" ? "arm64" : "x64")
+  : (execFileSync("uname", ["-m"], { encoding: "utf8" }).trim() === "x86_64" ? "x64" : "arm64");
 const exists = (path) => access(path).then(() => true, () => false);
 
 async function waitFor(check, what) {
@@ -24,13 +29,13 @@ async function waitFor(check, what) {
 
 // A local stand-in for nodejs.org: a real .tar.xz whose bin/node runs the Node.js running this test.
 async function fixture(t, { badHash = false } = {}) {
-  const root = await mkdtemp("/private/tmp/worklouder-runtime-test-");
-  const name = `node-v${version}-darwin-${arch}`;
+  const root = await mkdtemp(join(tmpdir(), "worklouder-runtime-test-"));
+  const name = `node-v${version}-${os}-${arch}`;
   await mkdir(join(root, "package", name, "bin"), { recursive: true });
   await writeFile(join(root, "package", name, "bin", "node"), `#!/bin/sh\nexec "${process.execPath}" "$@"\n`);
   await chmod(join(root, "package", name, "bin", "node"), 0o755);
   await writeFile(join(root, "package", name, "LICENSE"), "Node.js license\n");
-  execFileSync("/usr/bin/tar", ["-cJf", join(root, "node.tar.xz"), "-C", join(root, "package"), name]);
+  execFileSync("tar", ["-cJf", join(root, "node.tar.xz"), "-C", join(root, "package"), name]);
   const archive = await readFile(join(root, "node.tar.xz"));
   const sha = badHash ? "0".repeat(64) : createHash("sha256").update(archive).digest("hex");
 
@@ -45,8 +50,8 @@ async function fixture(t, { badHash = false } = {}) {
   await writeFile(join(root, "node-runtime"), [
     `node_version=${version}`,
     `node_dist=http://127.0.0.1:${server.address().port}`,
-    `node_sha256_arm64=${sha}`,
-    `node_sha256_x64=${sha}`,
+    `node_sha256_${os}_arm64=${sha}`,
+    `node_sha256_${os}_x64=${sha}`,
   ].join("\n") + "\n");
 
   const bin = join(root, "bin");
@@ -93,13 +98,16 @@ test("an older Node.js on PATH falls back to a verified download that later runs
   const result = run(["help"]);
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, /^Usage: worklouder/);
-  assert.deepEqual(requests, [`/v${version}/node-v${version}-darwin-${arch}.tar.xz`]);
+  assert.deepEqual(requests, [`/v${version}/node-v${version}-${os}-${arch}.tar.xz`]);
   await waitFor(async () => !(await exists(join(state, "runtime", ".lock"))), "the download lock to clear");
   assert.deepEqual((await readdir(join(state, "runtime"))).sort(), [`v${version}`]);
 });
 
 test("a download that fails its hash check is never used and status explains why", async (t) => {
-  const { state, run, installed } = await fixture(t, { badHash: true });
+  const { bin, state, run, installed } = await fixture(t, { badHash: true });
+  // Linux often has a system Node.js in /usr/bin; this one stands in for a missing or outdated one.
+  await writeFile(join(bin, "node"), "#!/bin/sh\nexit 3\n");
+  await chmod(join(bin, "node"), 0o755);
   const first = run(["status"]);
   assert.equal(first.status, 1);
   assert.match(first.stderr, /downloading Node\.js .* Try again in a minute/);
