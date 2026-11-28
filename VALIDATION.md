@@ -20,9 +20,13 @@ Start a new Claude Code session with the real Input app running. Confirm that se
 - All 19 automated tests passed on Fedora-based Linux (x86_64, Node.js 22.22.2). They add the data folder on each platform, terminal detection from the environment, the kitty, WezTerm, Konsole and tmux command lines for selecting a session and opening a new one, and the window-raising commands for Hyprland, Sway, KDE Plasma, X11 and GNOME.
 - `scripts/install-node` downloaded Node.js 22.23.4 for linux-x64 from nodejs.org, matched the pinned SHA-256 hash and ran it.
 - A hook event sent for a real Claude Code process started the helper, which tracked the session on its `pts` terminal, and `worklouder status` listed it in Agent Key slot 1.
+- With the Linux build of Input and a Creator Micro V2 Pro on USB, the 1.0.0 plugin paired, Input confirmed the Claude Code layer, and the helper reconnected with its saved credentials in later sessions and tracked a live Claude Code session.
+- InputKit 0.4.0 connected to the same Input build, authenticated, read the device and its active profile, and Input accepted per-key lighting for `claude.agent.1` and answered an unknown identifier with error -32009. The 1.1.0 layer definition passed InputKit's structural check.
+- The GNOME window-raising code ran against Window Calls version 21 from extensions.gnome.org in a headless GNOME Shell 50.6 session. It found a real Ptyxis 50.1 window and a second app's window by PID, moved focus between them in both directions, and reported no window for an unknown PID.
 
 ## Not yet validated
 
-- The kitty, WezTerm, Konsole and tmux drivers and every window-raising path were checked against each project's documentation and source, but not run against the real apps.
-- Pairing, adding the layer and lighting against the Linux build of Input with a real device.
+- The kitty, WezTerm, Konsole and tmux drivers and the Hyprland, Sway, KDE Plasma and X11 window-raising paths were checked against each project's documentation and source, but not run against the real apps.
+- Adding the 1.1.0 layer, with its layer lighting turned off and orange group color, to a device from Linux.
+- The physical checks in the hardware acceptance list above: the lights as seen on the device, Agent Keys, the encoder and the joystick.
 - Linux on arm64.
