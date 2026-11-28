@@ -66,7 +66,8 @@ async function fixture(t, { badHash = false } = {}) {
     // The downloader opens setup once Node.js is installed, which starts a helper for this state folder.
     const runtime = await readFile(join(state, "runtime.json"), "utf8").then(JSON.parse, () => null);
     if (runtime?.pid) try { process.kill(runtime.pid); } catch { /* already gone */ }
-    await rm(root, { recursive: true, force: true });
+    // A background download may still be writing its lock or temporary folder here.
+    await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   });
   const run = (args, input = "") => spawnSync(launcher, args, { env, input, encoding: "utf8", timeout: 10000 });
   return { bin, state, requests, run, installed: join(state, "runtime", `v${version}`) };
@@ -104,7 +105,7 @@ test("an older Node.js on PATH falls back to a verified download that later runs
 });
 
 test("a download that fails its hash check is never used and status explains why", async (t) => {
-  const { bin, state, run, installed } = await fixture(t, { badHash: true });
+  const { bin, state, requests, run, installed } = await fixture(t, { badHash: true });
   // Linux often has a system Node.js in /usr/bin; this one stands in for a missing or outdated one.
   await writeFile(join(bin, "node"), "#!/bin/sh\nexit 3\n");
   await chmod(join(bin, "node"), 0o755);
@@ -119,4 +120,7 @@ test("a download that fails its hash check is never used and status explains why
   const again = run(["status"]);
   assert.equal(again.status, 1);
   assert.match(again.stderr, /did not match its expected SHA-256 hash.*install Node\.js 22\.4 or later/);
+  // That run started another download in the background; let it finish before the folder is removed.
+  await waitFor(() => requests.length === 2, "the second download to start");
+  await waitFor(async () => !(await exists(join(state, "runtime", ".lock"))), "the second download lock to clear");
 });
