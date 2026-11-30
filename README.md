@@ -64,6 +64,7 @@ Limitations:
 - **Each app asks for Automation permission separately.** If you deny it, the key reports which app to allow in **Privacy & Security → Automation**.
 - **Only the first six sessions get Agent Keys.** The joystick cycles through those six; later sessions take a key when an earlier one closes.
 - **New Chat follows the selected session.** It opens in that session's app and project. In iTerm2 and Ghostty it opens a new window instead of a tab if the selected session's window has closed.
+- **Background sessions are not tracked.** Sessions started with `claude --bg` or moved to the background have no terminal tab of their own, so they don't light or use an Agent Key, even while open through `claude attach`. Use `claude agents` to manage them.
 - **Remote sessions are not tracked.** Claude Code sessions running remotely don't report to the device.
 
 ## Examples

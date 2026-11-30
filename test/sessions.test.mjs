@@ -17,6 +17,7 @@ test("Claude hooks preserve session identity and strip prompt and tool data", ()
   assert.equal(hookEvent(raw, owner, { ...env, TMUX: "active" }).terminal, null);
   assert.equal(hookEvent(raw, owner, { ...env, CLAUDE_CODE_REMOTE: "true" }), null);
   assert.equal(hookEvent({ ...raw, agent_id: "subagent" }, owner, env), null);
+  assert.equal(hookEvent(raw, owner, { ...env, CLAUDE_JOB_DIR: "/private/tmp/jobs/session-1" }), null);
 });
 
 test("Agent Key slots remain stable across state changes and release on session end", () => {

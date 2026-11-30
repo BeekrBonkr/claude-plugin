@@ -39,6 +39,9 @@ export async function readOwner(pid) {
 
 export function hookEvent(raw, owner, env = process.env, at = Date.now()) {
   if (!owner || env.CLAUDE_CODE_REMOTE === "true" || raw?.agent_id) return null;
+  // Background sessions have a TTY but no terminal tab. Claude Code removes CLAUDE_CODE_SESSION_KIND
+  // from the hook environment, so the job directory identifies them instead.
+  if (env.CLAUDE_JOB_DIR) return null;
   const { session_id: id, hook_event_name: event } = raw ?? {};
   if (typeof id !== "string" || !/^[\w-]{1,128}$/.test(id) || !STATES.has(event)) return null;
   if (event === "PreToolUse" && raw.tool_name !== "AskUserQuestion") return null;
