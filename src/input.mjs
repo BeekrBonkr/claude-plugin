@@ -51,7 +51,7 @@ export class Device {
     return this.devices.map(({ id, deviceType }) => ({
       id,
       deviceType,
-      serialNumber: this.info.get(id)?.serialNumber ?? null,
+      name: this.info.get(id)?.deviceStatus?.name?.trim() || null,
     }));
   }
 
