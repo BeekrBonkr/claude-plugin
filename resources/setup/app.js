@@ -41,15 +41,21 @@ async function api(route, body) {
   return result;
 }
 
-function deviceLabel(device) {
+function deviceName(device) {
   const names = {
     codex_micro: "Codex Micro",
     creator_micro_v2: "Creator Micro V2",
     creator_micro_v2_base: "Creator Micro V2",
     creator_micro_v2_pro: "Creator Micro V2 Pro",
   };
-  return device.serialNumber ? `${names[device.deviceType] || "Work Louder device"} · ${device.serialNumber}`
-    : names[device.deviceType] || `Device ${device.id}`;
+  return device.name || names[device.deviceType] || `Device ${device.id}`;
+}
+
+// Names are not unique, so add the device number when two devices share one.
+function deviceLabel(device, devices) {
+  const name = deviceName(device);
+  return devices.some((other) => other.id !== device.id && deviceName(other) === name)
+    ? `${name} (device ${device.id})` : name;
 }
 
 function render(next) {
@@ -66,7 +72,7 @@ function render(next) {
   $("device").replaceChildren(...next.devices.map((device) => {
     const option = document.createElement("option");
     option.value = device.id;
-    option.textContent = deviceLabel(device);
+    option.textContent = deviceLabel(device, next.devices);
     option.selected = Number(current || next.selectedDevice) === device.id;
     return option;
   }));
@@ -76,7 +82,7 @@ function render(next) {
   const target = next.layerTarget;
   if (target) {
     const selected = next.devices.find((device) => device.id === target.deviceId);
-    $("layer-detail").textContent = `Add the Claude Code layer to profile ${target.profileIndex + 1} on ${selected ? deviceLabel(selected) : `device ${target.deviceId}`}.`;
+    $("layer-detail").textContent = `Add the Claude Code layer to profile ${target.profileIndex + 1} on ${selected ? deviceLabel(selected, next.devices) : `device ${target.deviceId}`}.`;
   } else if (next.input === "connected") {
     $("layer-detail").textContent = "Connect a supported Work Louder device in Input and select the profile you want to use.";
   } else {

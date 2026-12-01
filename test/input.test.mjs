@@ -19,7 +19,7 @@ test("InputKit pairing, per-key lighting, layer confirmation and reconnection", 
   const info = {
     deviceType: "codex_micro", devicePid: "8360", portPath: "mock", serialNumber: "micro-1",
     connectionType: 1, layoutType: "universal", isUsbConnection: true,
-    deviceStatus: { selectedProfileIndex: 0, selectedLayerIndex: 1 },
+    deviceStatus: { selectedProfileIndex: 0, selectedLayerIndex: 1, name: "Desk Micro" },
   };
   const replies = {
     requestAuthorization: { applicationId: "test-app", token: "test-token" },
@@ -50,6 +50,14 @@ test("InputKit pairing, per-key lighting, layer confirmation and reconnection", 
   assert.equal(device.state, "connected");
   assert.equal(device.selected.id, 1);
   assert.equal(device.devices.length, 1);
+  assert.deepEqual(device.publicDevices, [{ id: 1, deviceType: "codex_micro", name: "Desk Micro" }]);
+  const unnamed = { ...info, deviceStatus: { ...info.deviceStatus, name: undefined } };
+  device.info.set(1, unnamed);
+  assert.equal(device.publicDevices[0].name, null);
+  device.info.set(1, info);
+  await device.choose(1);
+  assert.equal(device.settings.serial, "micro-1");
+  assert.equal(device.selected.id, 1);
   const settings = JSON.parse(await readFile(join(temporary, "settings.json"), "utf8"));
   assert.deepEqual(settings.credentials, replies.requestAuthorization);
 
