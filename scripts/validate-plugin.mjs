@@ -8,7 +8,8 @@ const lock = await readJson("../package-lock.json");
 const plugin = await readJson("../.claude-plugin/plugin.json");
 const market = await readJson("../.claude-plugin/marketplace.json");
 const { hooks } = await readJson("../hooks/hooks.json");
-const layer = await readJson("../resources/claude-layer.json");
+const cliLayer = await readJson("../resources/claude-cli-layer.json");
+const desktopLayer = await readJson("../resources/claude-desktop-layer.json");
 
 assert.equal(pkg.version, plugin.version);
 assert.equal(lock.version, pkg.version);
@@ -27,21 +28,42 @@ for (const configs of Object.values(hooks)) {
     }
   }
 }
-const mappings = new Set(layer.smartActions.map(({ payload }) => payload.id));
-for (let index = 1; index <= 6; index++) assert.ok(mappings.has(`claude.agent.${index}`));
-for (const identifier of ["claude.session.next", "claude.session.previous", "claude.new"]) assert.ok(mappings.has(identifier));
-assert.deepEqual(layer.layer.layout.encoders[0].map(({ keycode }) => keycode), ["KC_UP", "KC_DOWN", "KC_ENT"]);
-assert.deepEqual(layer.layer.layout.joystick.sectors.map(({ k }) => k), ["KC_PGUP", "SA_14", "KC_PGDN", "SA_13"]);
-assert.deepEqual(layer.layer.layout.base[2].map(({ keycode }) => keycode), ["KA_5", "KC_ENT", "KC_ESC", "KA_4"]);
-assert.deepEqual(layer.layer.layout.base[3].map(({ keycode }) => keycode), ["KC_SPC", "KC_NONE", "SA_20"]);
-assert.deepEqual(layer.layer.lights, { backlight: { effect: 0 }, underglow: { effect: 0 } });
-for (const group of [...layer.actionGroups, ...layer.multiactionGroups, ...layer.smartActionGroups]) {
-  assert.equal(group.color, "#D97757");
+const keys = (layer, id) => layer.actions.find((action) => action.id === id)?.keyInputs
+  .map(({ keycode, actionType }) => [keycode, actionType]);
+// Both layers share the Agent Keys, session switching, New Chat, encoder, joystick and Decline.
+for (const [layer, name] of [[cliLayer, "Claude-CLI"], [desktopLayer, "Claude-Desktop"]]) {
+  assert.equal(layer.name, name);
+  assert.equal(layer.layer.name, name);
+  const mappings = new Set(layer.smartActions.map(({ payload }) => payload.id));
+  for (let index = 1; index <= 6; index++) assert.ok(mappings.has(`claude.agent.${index}`));
+  for (const identifier of ["claude.session.next", "claude.session.previous", "claude.new"]) assert.ok(mappings.has(identifier));
+  assert.deepEqual(layer.layer.layout.encoders[0].map(({ keycode }) => keycode), ["KC_UP", "KC_DOWN", "KC_ENT"]);
+  assert.deepEqual(layer.layer.layout.joystick.sectors.map(({ k }) => k), ["KC_PGUP", "SA_14", "KC_PGDN", "SA_13"]);
+  assert.equal(layer.layer.layout.base[2][2].keycode, "KC_ESC");
+  assert.deepEqual(layer.layer.lights, { backlight: { effect: 0 }, underglow: { effect: 0 } });
+  for (const group of [...layer.actionGroups, ...layer.multiactionGroups, ...layer.smartActionGroups]) {
+    assert.equal(group.name, name);
+    assert.equal(group.color, "#D97757");
+  }
+  const actionIds = new Set(layer.actions.map(({ id }) => id));
+  for (const row of layer.layer.layout.base) {
+    for (const { keycode } of row) if (keycode.startsWith("KA_")) assert.ok(actionIds.has(Number(keycode.slice(3))), keycode);
+  }
+  for (const group of layer.actionGroups) for (const id of group.actionIds) assert.ok(actionIds.has(id), `${name} group action ${id}`);
 }
-const review = layer.actions.find(({ id }) => id === 5);
-assert.deepEqual(review?.keyInputs.map(({ keycode, actionType }) => [keycode, actionType]), [
+assert.deepEqual(cliLayer.layer.layout.base[2].map(({ keycode }) => keycode), ["KA_5", "KC_ENT", "KC_ESC", "KA_4"]);
+assert.deepEqual(cliLayer.layer.layout.base[3].map(({ keycode }) => keycode), ["KC_SPC", "KC_NONE", "SA_20"]);
+assert.deepEqual(keys(cliLayer, 5), [
   ["KC_SLSH", 2], ["KC_D", 2], ["KC_I", 2], ["KC_F", 2], ["KC_F", 2], ["KC_ENT", 2],
 ]);
+// Claude Desktop's shortcuts: Cmd+Enter approves, Cmd+Shift+I opens the model menu, Cmd+Shift+D
+// toggles the diff pane and Cmd+D toggles dictation.
+assert.deepEqual(desktopLayer.layer.layout.base[2].map(({ keycode }) => keycode), ["KA_5", "KA_6", "KC_ESC", "KA_4"]);
+assert.deepEqual(desktopLayer.layer.layout.base[3].map(({ keycode }) => keycode), ["KA_7", "KC_NONE", "SA_20"]);
+assert.deepEqual(keys(desktopLayer, 4), [["KC_LGUI", 1], ["KC_LSFT", 1], ["KC_I", 1], ["KC_LSFT", 0], ["KC_LGUI", 0]]);
+assert.deepEqual(keys(desktopLayer, 5), [["KC_LGUI", 1], ["KC_LSFT", 1], ["KC_D", 1], ["KC_LSFT", 0], ["KC_LGUI", 0]]);
+assert.deepEqual(keys(desktopLayer, 6), [["KC_LGUI", 1], ["KC_ENT", 1], ["KC_LGUI", 0]]);
+assert.deepEqual(keys(desktopLayer, 7), [["KC_LGUI", 1], ["KC_D", 1], ["KC_LGUI", 0]]);
 await access(new URL("worklouder", import.meta.url), constants.X_OK);
 await access(new URL("install-node", import.meta.url), constants.X_OK);
 const runtime = Object.fromEntries((await readFile(new URL("node-runtime", import.meta.url), "utf8"))
@@ -52,4 +74,4 @@ for (const arch of ["arm64", "x64"]) assert.match(runtime[`node_sha256_${arch}`]
 await access(new URL("../skills/setup/SKILL.md", import.meta.url));
 await access(new URL("../skills/status/SKILL.md", import.meta.url));
 await access(new URL("../resources/setup/index.html", import.meta.url));
-console.log("Plugin manifests, hook launcher, and device layer passed validation.");
+console.log("Plugin manifests, hook launcher, and both device layers passed validation.");

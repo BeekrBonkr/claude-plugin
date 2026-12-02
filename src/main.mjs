@@ -3,7 +3,7 @@ import { randomBytes } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { createInterface } from "node:readline/promises";
 import { callHelper, listen, localOrigin } from "./local.mjs";
-import { APPS, focusSession, hookEvent, newSession, readOwner, Sessions } from "./sessions.mjs";
+import { APPS, focusSession, hookEvent, isDesktop, newSession, readOwner, Sessions } from "./sessions.mjs";
 
 const AGENT = /^claude\.agent\.([1-6])$/;
 const SESSION = /^claude\.session\.(next|previous)$/;
@@ -28,8 +28,11 @@ async function openBrowser(url) {
   });
 }
 
-async function openSetup(automatic) {
-  const result = await callHelper("setup-url", { automatic }, { timeout: 1000 });
+// Setup offers the layer for wherever it was opened from: the Claude Code CLI or Claude Desktop.
+const layerKind = (env = process.env) => (isDesktop(env) ? "desktop" : "cli");
+
+async function openSetup(automatic, kind = layerKind()) {
+  const result = await callHelper("setup-url", { automatic, kind }, { timeout: 1000 });
   if (!result?.url) return false;
   await openBrowser(result.url);
   return true;
@@ -71,11 +74,12 @@ async function serve() {
   let lastActivity = Date.now();
   let lastAction = null;
   const setupTokens = new Map();
-  const [setupHtml, setupScript, setupStyle, layer, plugin] = await Promise.all([
+  const [setupHtml, setupScript, setupStyle, cliLayer, desktopLayer, plugin] = await Promise.all([
     readFile(new URL("../resources/setup/index.html", import.meta.url)),
     readFile(new URL("../resources/setup/app.js", import.meta.url)),
     readFile(new URL("../resources/setup/style.css", import.meta.url)),
-    readFile(new URL("../resources/claude-layer.json", import.meta.url), "utf8").then(JSON.parse),
+    readFile(new URL("../resources/claude-cli-layer.json", import.meta.url), "utf8").then(JSON.parse),
+    readFile(new URL("../resources/claude-desktop-layer.json", import.meta.url), "utf8").then(JSON.parse),
     readFile(new URL("../.claude-plugin/plugin.json", import.meta.url), "utf8").then(JSON.parse),
   ]);
 
@@ -151,7 +155,7 @@ async function serve() {
     selectedDevice: device.selected?.id ?? null,
     layerTarget: device.layerTarget,
     canAutoPair: device.canAutoPair,
-    layerInstalled: device.settings.layerInstalled === true,
+    layers: device.layersInstalled,
     pluginVersion: plugin.version,
     node: { version: process.version, path: process.execPath },
     error: device.error ?? null,
@@ -176,8 +180,8 @@ async function serve() {
   ]);
   const authenticatedSetup = (req) => {
     const authorization = req.headers.authorization;
-    if (typeof authorization !== "string" || !authorization.startsWith("Bearer ")) return false;
-    return setupTokens.has(authorization.slice(7));
+    if (typeof authorization !== "string" || !authorization.startsWith("Bearer ")) return null;
+    return setupTokens.get(authorization.slice(7))?.kind ?? null;
   };
   const handleSetupRequest = async (req, res, { origin, readJson }) => {
     const url = new URL(req.url, origin);
@@ -197,14 +201,15 @@ async function serve() {
       res.end(asset[1]);
       return true;
     }
-    if (!url.pathname.startsWith("/setup/api/") || !authenticatedSetup(req)) {
+    const kind = url.pathname.startsWith("/setup/api/") ? authenticatedSetup(req) : null;
+    if (!kind) {
       json(res, 401, { error: "Reopen setup from Claude Code." });
       return true;
     }
     lastActivity = Date.now();
     if (req.method === "GET" && url.pathname === "/setup/api/status") {
-      await device.markOnboardingShown();
-      json(res, 200, status());
+      await device.markOnboardingShown(kind);
+      json(res, 200, { ...status(), layerKind: kind });
       return true;
     }
     if (req.method !== "POST" || !req.headers["content-type"]?.startsWith("application/json")) {
@@ -215,13 +220,13 @@ async function serve() {
     if (url.pathname === "/setup/api/pair") await device.pair(data?.automatic === true);
     else if (url.pathname === "/setup/api/device") await device.choose(data?.id);
     else if (url.pathname === "/setup/api/add-layer") {
-      const result = await device.addLayer(data?.target, layer);
+      const result = await device.addLayer(data?.target, kind === "desktop" ? desktopLayer : cliLayer, kind);
       if (result?.added !== true) throw new Error("Input did not confirm the layer change. Check Input before trying again.");
     } else {
       json(res, 404, { error: "Unknown setup request." });
       return true;
     }
-    json(res, 200, status());
+    json(res, 200, { ...status(), layerKind: kind });
     return true;
   };
   const server = await listen(async (command, data) => {
@@ -234,12 +239,14 @@ async function serve() {
       case "status": return status();
       case "device": await device.choose(data?.id); return status();
       case "add-layer": {
-        return device.addLayer(data, layer);
+        // The add-layer command runs in a terminal, so it installs the CLI layer.
+        return device.addLayer(data, cliLayer, "cli");
       }
       case "setup-url": {
-        if (data?.automatic && !device.claimOnboarding()) return { url: null };
+        const kind = data?.kind === "desktop" ? "desktop" : "cli";
+        if (data?.automatic && !device.claimOnboarding(kind)) return { url: null };
         const token = randomBytes(32).toString("hex");
-        setupTokens.set(token, Date.now());
+        setupTokens.set(token, { created: Date.now(), kind });
         while (setupTokens.size > 8) setupTokens.delete(setupTokens.keys().next().value);
         return { url: `${localOrigin}/setup/#${token}` };
       }
@@ -288,7 +295,8 @@ function printStatus(status) {
   }
   if (status.lastAction) console.log(status.lastAction);
   if (status.error) console.log(status.error);
-  console.log(`Claude Code layer: ${status.layerInstalled ? "added" : "not confirmed"}`);
+  console.log(`Claude-CLI layer: ${status.layers.cli ? "added" : "not confirmed"}`);
+  console.log(`Claude-Desktop layer: ${status.layers.desktop ? "added" : "not confirmed"}`);
   console.log(`Node.js: ${status.node.version} at ${status.node.path}`);
 }
 
@@ -313,14 +321,14 @@ async function command(name, argument) {
       if (!process.stdin.isTTY) throw new Error("Run add-layer in Terminal to confirm the profile change.");
       const prompt = createInterface({ input: process.stdin, output: process.stdout });
       try {
-        const answer = await prompt.question(`Add the Claude Code layer to device ${target.deviceId}, profile ${target.profileIndex + 1}? [y/N] `);
+        const answer = await prompt.question(`Add the Claude-CLI layer to device ${target.deviceId}, profile ${target.profileIndex + 1}? [y/N] `);
         if (!/^y(?:es)?$/i.test(answer.trim())) return;
       } finally {
         prompt.close();
       }
       const result = await callHelper("add-layer", target, { timeout: 130000 });
       if (!result.added) throw new Error("Input did not confirm the layer change. Check Input before retrying.");
-      console.log("Layer added. Select Claude Code on the device to use it.");
+      console.log("Layer added. Select Claude-CLI on the device to use it.");
       break;
     }
     default:

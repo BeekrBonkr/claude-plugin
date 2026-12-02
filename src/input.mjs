@@ -6,7 +6,9 @@ import { directory, readPrivate, writePrivate } from "./local.mjs";
 const stateFile = join(directory, "settings.json");
 const COLORS = { idle: 0xffffff, working: 0x2864ff, waiting: 0xffb020, complete: 0x26cc62, error: 0xff3030 };
 const SUPPORTED = new Set(["codex_micro", "creator_micro_v2", "creator_micro_v2_base", "creator_micro_v2_pro"]);
-const MISSING_KEYS = "Input could not find the Claude Code Agent Keys. Add the Claude Code layer in setup.";
+const MISSING_KEYS = "Input could not find the Claude Code Agent Keys. Add the Claude-CLI or Claude-Desktop layer in setup.";
+// Setup installs a separate layer for the Claude Code CLI and for Claude Desktop.
+export const LAYER_KINDS = ["cli", "desktop"];
 
 export class Device {
   settings = {};
@@ -23,11 +25,10 @@ export class Device {
     this.onKey = onKey;
   }
 
+  onboardingClaimed = new Set();
+
   async load() {
     this.settings = (await readPrivate(stateFile)) || {};
-    if (Object.keys(this.settings).length && this.settings.onboardingShown === undefined) {
-      await this.save({ onboardingShown: true, inputAuthorizationAttempted: true });
-    }
     if (this.settings.revoked) this.state = "revoked";
   }
 
@@ -60,14 +61,20 @@ export class Device {
       && this.settings.inputAuthorizationAttempted !== true;
   }
 
-  claimOnboarding() {
-    if (this.settings.onboardingShown || this.onboardingClaimed) return false;
-    this.onboardingClaimed = true;
+  // Setup opens on its own once for each layer type, so a CLI user is offered the desktop layer
+  // the first time they use Claude Desktop.
+  claimOnboarding(kind) {
+    if (this.settings.onboarded?.[kind] || this.onboardingClaimed.has(kind)) return false;
+    this.onboardingClaimed.add(kind);
     return true;
   }
 
-  async markOnboardingShown() {
-    if (!this.settings.onboardingShown) await this.save({ onboardingShown: true });
+  async markOnboardingShown(kind) {
+    if (!this.settings.onboarded?.[kind]) await this.save({ onboarded: { ...this.settings.onboarded, [kind]: true } });
+  }
+
+  get layersInstalled() {
+    return Object.fromEntries(LAYER_KINDS.map((kind) => [kind, this.settings.layers?.[kind] === true]));
   }
 
   get layerTarget() {
@@ -208,7 +215,8 @@ export class Device {
     this.resetLighting();
   }
 
-  async addLayer(expected, definition) {
+  async addLayer(expected, definition, kind) {
+    if (!LAYER_KINDS.includes(kind)) throw new Error("Unknown Claude Code layer.");
     const target = this.layerTarget;
     if (!target || target.instance !== expected?.instance || target.revision !== expected.revision || target.deviceId !== expected.deviceId
       || target.profileIndex !== expected.profileIndex) throw new Error("The device or profile changed. Run add-layer again.");
@@ -218,7 +226,7 @@ export class Device {
     try {
       const { deviceId, profileIndex } = target;
       const result = await this.input.addLayer({ deviceId, profileIndex, definition });
-      if (result?.added === true) await this.save({ layerInstalled: true });
+      if (result?.added === true) await this.save({ layers: { ...this.settings.layers, [kind]: true } });
       return result;
     } finally {
       this.writing = false;

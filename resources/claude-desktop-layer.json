@@ -1,7 +1,7 @@
 {
   "id": 1,
-  "name": "Claude Code",
-  "description": "Agent Keys and terminal controls for Claude Code on macOS.",
+  "name": "Claude-Desktop",
+  "description": "Agent Keys and controls for Claude Code in the Claude desktop app on macOS.",
   "os": [
     0
   ],
@@ -16,7 +16,7 @@
   ],
   "layer": {
     "id": 0,
-    "name": "Claude Code",
+    "name": "Claude-Desktop",
     "color": "#2864FF",
     "lights": {
       "backlight": {
@@ -55,7 +55,7 @@
             "keycode": "KA_5"
           },
           {
-            "keycode": "KC_ENT"
+            "keycode": "KA_6"
           },
           {
             "keycode": "KC_ESC"
@@ -66,7 +66,7 @@
         ],
         [
           {
-            "keycode": "KC_SPC"
+            "keycode": "KA_7"
           },
           {
             "keycode": "KC_NONE"
@@ -124,17 +124,27 @@
       "color": null,
       "keyInputs": [
         {
-          "keycode": "KC_LALT",
+          "keycode": "KC_LGUI",
           "delay": 0,
           "actionType": 1
         },
         {
-          "keycode": "KC_P",
+          "keycode": "KC_LSFT",
           "delay": 0,
           "actionType": 1
         },
         {
-          "keycode": "KC_LALT",
+          "keycode": "KC_I",
+          "delay": 0,
+          "actionType": 1
+        },
+        {
+          "keycode": "KC_LSFT",
+          "delay": 0,
+          "actionType": 0
+        },
+        {
+          "keycode": "KC_LGUI",
           "delay": 0,
           "actionType": 0
         }
@@ -146,34 +156,73 @@
       "color": null,
       "keyInputs": [
         {
-          "keycode": "KC_SLSH",
+          "keycode": "KC_LGUI",
           "delay": 0,
-          "actionType": 2
+          "actionType": 1
+        },
+        {
+          "keycode": "KC_LSFT",
+          "delay": 0,
+          "actionType": 1
         },
         {
           "keycode": "KC_D",
           "delay": 0,
-          "actionType": 2
+          "actionType": 1
         },
         {
-          "keycode": "KC_I",
+          "keycode": "KC_LSFT",
           "delay": 0,
-          "actionType": 2
+          "actionType": 0
         },
         {
-          "keycode": "KC_F",
+          "keycode": "KC_LGUI",
           "delay": 0,
-          "actionType": 2
-        },
+          "actionType": 0
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "name": "Approve",
+      "color": null,
+      "keyInputs": [
         {
-          "keycode": "KC_F",
+          "keycode": "KC_LGUI",
           "delay": 0,
-          "actionType": 2
+          "actionType": 1
         },
         {
           "keycode": "KC_ENT",
           "delay": 0,
-          "actionType": 2
+          "actionType": 1
+        },
+        {
+          "keycode": "KC_LGUI",
+          "delay": 0,
+          "actionType": 0
+        }
+      ]
+    },
+    {
+      "id": 7,
+      "name": "Dictation",
+      "color": null,
+      "keyInputs": [
+        {
+          "keycode": "KC_LGUI",
+          "delay": 0,
+          "actionType": 1
+        },
+        {
+          "keycode": "KC_D",
+          "delay": 0,
+          "actionType": 1
+        },
+        {
+          "keycode": "KC_LGUI",
+          "delay": 0,
+          "actionType": 0
         }
       ]
     }
@@ -181,11 +230,13 @@
   "actionGroups": [
     {
       "id": 1,
-      "name": "Claude Code",
+      "name": "Claude-Desktop",
       "color": "#D97757",
       "actionIds": [
         4,
-        5
+        5,
+        6,
+        7
       ]
     }
   ],
@@ -277,7 +328,7 @@
   "smartActionGroups": [
     {
       "id": 1,
-      "name": "Claude Code",
+      "name": "Claude-Desktop",
       "color": "#D97757",
       "actionIds": [
         1,

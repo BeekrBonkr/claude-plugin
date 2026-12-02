@@ -6,7 +6,7 @@ import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { WebSocketServer } from "ws";
 
-test("first-run setup is local, authenticated, once-only and confirms the layer target", async (t) => {
+test("first-run setup is local, authenticated, once per layer type and installs the matching layer", async (t) => {
   const temporary = await mkdtemp("/private/tmp/worklouder-onboarding-test-");
   process.env.WORKLOUDER_STATE_DIR = temporary;
   const input = new WebSocketServer({ host: "127.0.0.1", port: 0 });
@@ -52,11 +52,11 @@ test("first-run setup is local, authenticated, once-only and confirms the layer 
     delete process.env.WORKLOUDER_INPUT_PORT;
   });
 
-  const opened = await callHelper("setup-url", { automatic: true }, { startup: 3000, timeout: 1000 });
+  const opened = await callHelper("setup-url", { automatic: true, kind: "cli" }, { startup: 3000, timeout: 1000 });
   const runtime = JSON.parse(await readFile(join(temporary, "runtime.json"), "utf8"));
   helperPid = runtime.pid;
   assert.match(opened.url, /^http:\/\/127\.0\.0\.1:\d+\/setup\/#[a-f0-9]{64}$/);
-  assert.deepEqual(await callHelper("setup-url", { automatic: true }), { url: null });
+  assert.deepEqual(await callHelper("setup-url", { automatic: true, kind: "cli" }), { url: null });
 
   const setupUrl = new URL(opened.url);
   const token = setupUrl.hash.slice(1);
@@ -80,6 +80,7 @@ test("first-run setup is local, authenticated, once-only and confirms the layer 
   let response = await api("status");
   let status = await response.json();
   assert.equal(status.canAutoPair, true);
+  assert.equal(status.layerKind, "cli");
   response = await api("pair", {
     method: "POST",
     headers: { "Content-Type": "application/json", Origin: setupUrl.origin },
@@ -102,12 +103,35 @@ test("first-run setup is local, authenticated, once-only and confirms the layer 
   });
   assert.equal(response.status, 200);
   status = await response.json();
-  assert.equal(status.layerInstalled, true);
+  assert.deepEqual(status.layers, { cli: true, desktop: false });
   assert.equal(calls.filter(({ method }) => method === "requestAuthorization").length, 1);
-  assert.equal(calls.filter(({ method }) => method === "addLayer").length, 1);
+  const layerCalls = () => calls.filter(({ method }) => method === "addLayer");
+  assert.equal(layerCalls().length, 1);
+  assert.equal(layerCalls()[0].params.definition.name, "Claude-CLI");
+
+  // Claude Desktop gets its own first-run setup, which installs the Claude-Desktop layer.
+  const desktop = await callHelper("setup-url", { automatic: true, kind: "desktop" });
+  assert.match(desktop.url, /\/setup\/#[a-f0-9]{64}$/);
+  assert.deepEqual(await callHelper("setup-url", { automatic: true, kind: "desktop" }), { url: null });
+  const desktopToken = new URL(desktop.url).hash.slice(1);
+  const desktopApi = (route, body) => fetch(new URL(`api/${route}`, setupUrl), {
+    method: body ? "POST" : "GET",
+    headers: { Authorization: `Bearer ${desktopToken}`, ...(body ? { "Content-Type": "application/json", Origin: setupUrl.origin } : {}) },
+    ...(body ? { body: JSON.stringify(body) } : {}),
+  });
+  status = await (await desktopApi("status")).json();
+  assert.equal(status.layerKind, "desktop");
+  assert.equal(status.canAutoPair, false);
+  response = await desktopApi("add-layer", { target: status.layerTarget });
+  assert.equal(response.status, 200);
+  status = await response.json();
+  assert.deepEqual(status.layers, { cli: true, desktop: true });
+  assert.equal(layerCalls().length, 2);
+  assert.equal(layerCalls()[1].params.definition.name, "Claude-Desktop");
+  assert.equal(calls.filter(({ method }) => method === "requestAuthorization").length, 1);
 
   const settings = JSON.parse(await readFile(join(temporary, "settings.json"), "utf8"));
-  assert.equal(settings.onboardingShown, true);
+  assert.deepEqual(settings.onboarded, { cli: true, desktop: true });
   assert.equal(settings.inputAuthorizationAttempted, true);
-  assert.equal(settings.layerInstalled, true);
+  assert.deepEqual(settings.layers, { cli: true, desktop: true });
 });
