@@ -1,9 +1,17 @@
 import { execFile } from "node:child_process";
-import { basename } from "node:path";
+import { readdir, readFile } from "node:fs/promises";
+import { homedir } from "node:os";
+import { basename, join } from "node:path";
 import { promisify } from "node:util";
 
 const run = promisify(execFile);
 const TTY = /^ttys[0-9]+$/;
+// Claude Desktop names each Code session local_<uuid> and passes it to hooks as CLAUDE_CODE_HOST_SESSION_ID.
+const DESKTOP_ID = /^local_[A-Za-z0-9-]{1,64}$/;
+const DESKTOP_BUNDLE = "com.anthropic.claudefordesktop";
+const DESKTOP_SESSIONS = join(homedir(), "Library", "Application Support", "Claude", "claude-code-sessions");
+// Archiving writes isArchived about a second after SessionEnd reaches the hook, so the check waits.
+const ARCHIVE_DELAY = 2000;
 const STATES = new Map([
   ["SessionStart", "idle"],
   ["UserPromptSubmit", "working"],
@@ -22,7 +30,14 @@ const TERMINALS = new Map([
   ["iTerm.app", "iterm2"],
   ["ghostty", "ghostty"],
 ]);
-export const APPS = { terminal: "Terminal", iterm2: "iTerm2", ghostty: "Ghostty" };
+export const APPS = { terminal: "Terminal", iterm2: "iTerm2", ghostty: "Ghostty", desktop: "Claude Desktop" };
+
+// Claude Desktop runs each session's process without a TTY, so the owner keeps tty null.
+export function parseOwner(pid, stdout) {
+  const [tty, ...started] = stdout.trim().split(/\s+/);
+  if (started.length !== 5) return null;
+  return { pid, tty: TTY.test(tty) ? tty : null, started: started.join(" ") };
+}
 
 export async function readOwner(pid) {
   if (!Number.isSafeInteger(pid) || pid < 2) return null;
@@ -31,10 +46,13 @@ export async function readOwner(pid) {
       env: { ...process.env, LC_ALL: "C" },
       timeout: 400,
     });
-    const [tty, ...started] = stdout.trim().split(/\s+/);
-    if (TTY.test(tty) && started.length === 5) return { pid, tty, started: started.join(" ") };
+    return parseOwner(pid, stdout);
   } catch { /* The session may have exited before the hook ran. */ }
   return null;
+}
+
+export function isDesktop(env = process.env) {
+  return env.CLAUDE_CODE_ENTRYPOINT === "claude-desktop";
 }
 
 export function hookEvent(raw, owner, env = process.env, at = Date.now()) {
@@ -46,14 +64,48 @@ export function hookEvent(raw, owner, env = process.env, at = Date.now()) {
   if (typeof id !== "string" || !/^[\w-]{1,128}$/.test(id) || !STATES.has(event)) return null;
   if (event === "PreToolUse" && raw.tool_name !== "AskUserQuestion") return null;
   const cwd = typeof raw.cwd === "string" && raw.cwd.startsWith("/") ? raw.cwd : null;
+  if (isDesktop(env)) {
+    const desktopId = env.CLAUDE_CODE_HOST_SESSION_ID;
+    if (!DESKTOP_ID.test(desktopId ?? "")) return null;
+    return { id, event, at, owner, cwd, app: "desktop", desktopId };
+  }
+  // A process without a TTY outside Claude Desktop, such as claude -p in a script, has no tab to show.
+  if (!owner.tty && event !== "SessionEnd") return null;
   return {
     id, event, at, owner, cwd,
-    terminal: env.TMUX || env.STY ? null : TERMINALS.get(env.TERM_PROGRAM) ?? null,
+    app: env.TMUX || env.STY ? null : TERMINALS.get(env.TERM_PROGRAM) ?? null,
   };
 }
 
 function sameOwner(a, b) {
   return a?.pid === b.pid && a.tty === b.tty && a.started === b.started;
+}
+
+// Reads Claude Desktop's own record of a session: "active", "archived", "missing", or "unknown"
+// when the file can't be read right now (for example while the app rewrites it).
+export async function desktopSessionState(desktopId, base = DESKTOP_SESSIONS) {
+  if (!DESKTOP_ID.test(desktopId ?? "")) return "unknown";
+  let accounts;
+  try { accounts = await readdir(base, { withFileTypes: true }); }
+  catch (error) { return error.code === "ENOENT" ? "missing" : "unknown"; }
+  for (const account of accounts) {
+    if (!account.isDirectory()) continue;
+    let organizations;
+    try { organizations = await readdir(join(base, account.name), { withFileTypes: true }); }
+    catch { continue; }
+    for (const organization of organizations) {
+      if (!organization.isDirectory()) continue;
+      let text;
+      try { text = await readFile(join(base, account.name, organization.name, `${desktopId}.json`), "utf8"); }
+      catch (error) {
+        if (error.code === "ENOENT") continue;
+        return "unknown";
+      }
+      try { return JSON.parse(text).isArchived === true ? "archived" : "active"; }
+      catch { return "unknown"; }
+    }
+  }
+  return "missing";
 }
 
 export class Sessions {
@@ -67,18 +119,30 @@ export class Sessions {
       || !Number.isSafeInteger(update.owner?.pid) || update.owner.pid < 2 || !Number.isFinite(update.at)) return false;
     const current = this.items.get(update.id);
     if (current && current.at > update.at) return false;
+    const desktop = update.app === "desktop";
+    if (desktop && (!DESKTOP_ID.test(update.desktopId ?? "") || (current && current.desktopId !== update.desktopId))) return false;
     if (state === "closed") {
-      if (current?.owner.pid !== update.owner.pid || (update.owner.tty && !sameOwner(current.owner, update.owner))) return false;
+      if (current?.owner.pid !== update.owner.pid || (update.owner.started && !sameOwner(current.owner, update.owner))) return false;
+      // Claude Desktop stops a session's process on quit, update or memory pressure while the session stays
+      // in its sidebar, so the Agent Key stays until releaseArchived finds the session archived or deleted.
+      if (current.app === "desktop") {
+        this.items.set(update.id, { ...current, at: update.at, stopped: update.at });
+        return true;
+      }
       this.ended.set(update.id, update.at);
       if (this.ended.size > 64) this.ended.delete(this.ended.keys().next().value);
       return this.remove(update.id);
     }
-    if (!TTY.test(update.owner.tty) || typeof update.owner.started !== "string") return false;
+    if (!(desktop || TTY.test(update.owner.tty)) || typeof update.owner.started !== "string") return false;
+    // Claude Desktop starts spare sessions before anyone uses them, so a desktop session takes a key on its first prompt.
+    if (desktop && !current && update.event !== "UserPromptSubmit") return false;
     if (this.ended.has(update.id)) {
       if (update.event !== "SessionStart" || this.ended.get(update.id) > update.at) return false;
       this.ended.delete(update.id);
     }
-    if (current && !sameOwner(current.owner, update.owner) && update.event !== "SessionStart") return false;
+    // A desktop session gets a new process each time the app resumes it.
+    const replaces = update.event === "SessionStart" || (desktop && (current?.stopped || update.event === "UserPromptSubmit"));
+    if (current && !sameOwner(current.owner, update.owner) && !replaces) return false;
     for (const session of this.items.values()) {
       if (session.id !== update.id && sameOwner(session.owner, update.owner)) {
         if (update.event !== "SessionStart" || session.at > update.at) return false;
@@ -86,7 +150,9 @@ export class Sessions {
       }
     }
     if (!current && this.items.size >= 64) return false;
-    this.items.set(update.id, { ...update, state });
+    // Resuming a desktop session keeps the state it showed before the app stopped it.
+    const next = desktop && current && update.event === "SessionStart" ? current.state : state;
+    this.items.set(update.id, { ...update, state: next });
     if (update.event === "UserPromptSubmit") this.selectedId = update.id;
     return true;
   }
@@ -96,11 +162,32 @@ export class Sessions {
     return this.items.delete(id);
   }
 
-  prune() {
+  prune(now = Date.now()) {
     let changed = false;
-    for (const { id, owner } of this.items.values()) {
-      try { process.kill(owner.pid, 0); }
-      catch (error) { if (error.code === "ESRCH") changed = this.remove(id) || changed; }
+    for (const session of this.items.values()) {
+      try { process.kill(session.owner.pid, 0); }
+      catch (error) {
+        if (error.code !== "ESRCH") continue;
+        // A desktop session whose process ended without SessionEnd is stopped, not gone.
+        if (session.app === "desktop") {
+          if (!session.stopped) this.items.set(session.id, { ...session, stopped: now });
+        } else {
+          changed = this.remove(session.id) || changed;
+        }
+      }
+    }
+    return changed;
+  }
+
+  // Frees the keys of stopped desktop sessions that Claude Desktop has archived or deleted.
+  async releaseArchived(readState = desktopSessionState, now = Date.now()) {
+    let changed = false;
+    for (const session of [...this.items.values()]) {
+      if (session.app !== "desktop" || !session.stopped || now - session.stopped < ARCHIVE_DELAY) continue;
+      const state = await readState(session.desktopId);
+      if ((state === "archived" || state === "missing") && this.items.get(session.id)?.stopped === session.stopped) {
+        changed = this.remove(session.id) || changed;
+      }
     }
     return changed;
   }
@@ -115,7 +202,8 @@ export class Sessions {
       name: `${basename(session.cwd || "/Session")} · ${session.id.slice(0, 8)}`,
       state: session.state,
       tty: session.owner.tty,
-      terminal: session.terminal,
+      app: session.app,
+      stopped: Boolean(session.stopped),
     }));
   }
 }
@@ -196,17 +284,36 @@ function scriptFailure(error, terminal, action) {
 
 const FOCUS = { terminal: SELECT_TAB, iterm2: SELECT_ITERM, ghostty: SELECT_GHOSTTY };
 
+// Claude Desktop opens claude://code/ links, but macOS can leave another app in front when the link
+// comes from a background process, so the app is activated by bundle ID afterwards.
+async function openDesktop(url, action, execute) {
+  try {
+    await execute("/usr/bin/open", [url], { timeout: 5000 });
+    await execute("/usr/bin/open", ["-b", DESKTOP_BUNDLE], { timeout: 5000 });
+  } catch (error) {
+    throw new Error(`Could not ${action} in Claude Desktop.`, { cause: error });
+  }
+}
+
+// claude://code/continue isn't in Claude Desktop's published link list; it backs the app's own
+// "Continue Last Claude Code Session" menu item. It also resumes a session whose process has stopped.
 export async function focusSession(session, ownerLookup = readOwner, execute = run) {
-  if (!FOCUS[session?.terminal]) {
-    throw new Error("This session is outside Terminal, iTerm2 and Ghostty, or uses a terminal multiplexer.");
+  if (session?.app === "desktop") {
+    if (!DESKTOP_ID.test(session.desktopId ?? "")) throw new Error("That Claude Desktop session has no session ID.");
+    await openDesktop(`claude://code/continue?session=${encodeURIComponent(session.desktopId)}`,
+      "open the Claude Code session", execute);
+    return;
+  }
+  if (!FOCUS[session?.app]) {
+    throw new Error("This session is outside Terminal, iTerm2, Ghostty and Claude Desktop, or uses a terminal multiplexer.");
   }
   if (!sameOwner(await ownerLookup(session.owner.pid), session.owner)) {
     throw new Error("That Claude Code session has closed.");
   }
   try {
-    await execute("/usr/bin/osascript", ["-e", FOCUS[session.terminal], `/dev/${session.owner.tty}`], { timeout: 5000 });
+    await execute("/usr/bin/osascript", ["-e", FOCUS[session.app], `/dev/${session.owner.tty}`], { timeout: 5000 });
   } catch (error) {
-    throw scriptFailure(error, session.terminal, "activate the Claude Code session");
+    throw scriptFailure(error, session.app, "activate the Claude Code session");
   }
 }
 
@@ -267,13 +374,22 @@ end run`;
 
 const NEW = { terminal: NEW_TERMINAL, iterm2: NEW_ITERM, ghostty: NEW_GHOSTTY };
 
+// Sessions started without a project folder run in Claude Desktop's own scratch folder, which a new
+// session shouldn't reuse, so New Chat opens the app's new-session page without a folder then.
+const SCRATCH = /\/Library\/Application Support\/Claude\/scratch-workspaces\//;
+
 export async function newSession(session, ownerLookup = readOwner, execute = run) {
-  if (!NEW[session?.terminal] || !session.cwd || !sameOwner(await ownerLookup(session.owner.pid), session.owner)) {
-    throw new Error("Select an active Claude Code session in Terminal, iTerm2 or Ghostty first.");
+  if (session?.app === "desktop") {
+    const query = session.cwd && !SCRATCH.test(session.cwd) ? `?folder=${encodeURIComponent(session.cwd)}` : "";
+    await openDesktop(`claude://code/new${query}`, "open a new Claude Code session", execute);
+    return;
+  }
+  if (!NEW[session?.app] || !session.cwd || !sameOwner(await ownerLookup(session.owner.pid), session.owner)) {
+    throw new Error("Select an active Claude Code session in Terminal, iTerm2, Ghostty or Claude Desktop first.");
   }
   try {
-    await execute("/usr/bin/osascript", ["-e", NEW[session.terminal], `/dev/${session.owner.tty}`, session.cwd], { timeout: 5000 });
+    await execute("/usr/bin/osascript", ["-e", NEW[session.app], `/dev/${session.owner.tty}`, session.cwd], { timeout: 5000 });
   } catch (error) {
-    throw scriptFailure(error, session.terminal, "open a new Claude Code session");
+    throw scriptFailure(error, session.app, "open a new Claude Code session");
   }
 }

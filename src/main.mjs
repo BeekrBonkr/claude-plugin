@@ -52,7 +52,8 @@ async function hook() {
     const event = hookEvent(raw, owner, process.env, at);
     if (event) {
       await callHelper("event", event, { startup: 1100, timeout: 450, start: event.event !== "SessionEnd" });
-      if (event.event === "SessionStart") await openSetup(true);
+      // Claude Desktop starts spare sessions when it launches, so its setup waits for a real prompt.
+      if (event.event === (event.app === "desktop" ? "UserPromptSubmit" : "SessionStart")) await openSetup(true);
     }
   } catch { /* A device or helper failure must never interrupt Claude Code. */ }
 }
@@ -100,7 +101,7 @@ async function serve() {
         const index = AGENT.exec(identifier);
         let session = index && slots[Number(index[1]) - 1];
         if (SESSION.test(identifier)) {
-          const active = slots.filter((slot) => slot?.terminal);
+          const active = slots.filter((slot) => slot?.app);
           const current = active.findIndex(({ id }) => id === sessions.selectedId);
           const step = identifier.endsWith(".next") ? 1 : -1;
           const offset = current < 0 && step < 0 ? 0 : current;
@@ -114,7 +115,8 @@ async function serve() {
             if (!session) throw new Error("No focusable Claude Code session is available.");
             await focusSession(session);
             sessions.selectedId = session.id;
-            lastAction = `Selected ${session.owner.tty} in ${APPS[session.terminal]}.`;
+            lastAction = session.app === "desktop" ? "Selected a session in Claude Desktop."
+              : `Selected ${session.owner.tty} in ${APPS[session.app]}.`;
             refresh();
           }
         } catch (error) {
@@ -254,8 +256,14 @@ async function serve() {
     await device.stop().catch(() => {});
   }
 
+  let checkingArchive = false;
   const maintenance = setInterval(() => {
     if (sessions.prune()) refresh();
+    if (!checkingArchive) {
+      checkingArchive = true;
+      sessions.releaseArchived().then((changed) => { if (changed) refresh(); }, () => {})
+        .finally(() => { checkingArchive = false; });
+    }
     if (!sessions.items.size && !device.writing && !device.connecting && !rendering
       && Date.now() - lastActivity > 90000) void stop();
   }, 5000);
@@ -272,7 +280,10 @@ function printStatus(status) {
   if (status.slots.some(Boolean)) {
     console.log("Agent Keys");
     status.slots.forEach((slot, index) => {
-      if (slot) console.log(`  ${index + 1}  ${slot.name}  ${slot.state}  ${slot.tty}${slot.terminal ? "" : " (lights only)"}`);
+      if (!slot) return;
+      const place = slot.app === "desktop" ? `Claude Desktop${slot.stopped ? " (stopped)" : ""}`
+        : `${slot.tty ?? ""}${slot.app ? "" : " (lights only)"}`;
+      console.log(`  ${index + 1}  ${slot.name}  ${slot.state}  ${place}`);
     });
   }
   if (status.lastAction) console.log(status.lastAction);
