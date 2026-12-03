@@ -4,6 +4,7 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { EVENT_STATES } from "./events.mjs";
 import { readLinuxOwner } from "./linux-processes.mjs";
+import { detectLinuxTerminal } from "./linux-terminals.mjs";
 
 const run = promisify(execFile);
 // macOS names pseudo-terminals ttys007, Linux names them pts/7.
@@ -69,14 +70,17 @@ export function isDesktopId(value) {
 }
 
 // Inside tmux or screen the TTY belongs to the multiplexer, not to a tab, so the session shows lights only.
-// On Linux a session's terminal window is raised when the desktop allows it (host.windows).
+// On Linux, kitty, WezTerm, Konsole and Ghostty select the session's tab (linux-terminals.mjs) and keep
+// where it is in target; in other terminals the window is raised when the desktop allows it (host.windows).
 function terminalApp(env, host) {
-  if (env.TMUX || env.STY) return null;
+  if (env.TMUX || env.STY) return { app: null };
   if (host.platform === "linux") {
-    if (host.windows) return WINDOW;
-    return null;
+    const terminal = detectLinuxTerminal(env);
+    if (terminal) return terminal;
+    if (host.windows) return { app: WINDOW };
+    return { app: null };
   }
-  return TERMINALS.get(env.TERM_PROGRAM) ?? null;
+  return { app: TERMINALS.get(env.TERM_PROGRAM) ?? null };
 }
 
 // Events the plugin ignores: cloud sessions, subagents, and background jobs.
@@ -89,9 +93,10 @@ function isIgnored(raw, env) {
 }
 
 // Turns a hook's stdin JSON into the event the helper receives, or null when the event isn't tracked.
-//   { id, event, at, owner, cwd, app, desktopId? }
-// app is "terminal", "iterm2", "ghostty", "desktop", "window" (Linux), or null for a session that
-// shows lights only. host.windows says whether the session's desktop can raise windows (Linux only).
+//   { id, event, at, owner, cwd, app, desktopId?, target? }
+// app is "terminal", "iterm2", "ghostty", "desktop", or null for a session that shows lights only.
+// On Linux it can also be "kitty", "wezterm", "konsole" or "ghostty-gtk", with target, or "window".
+// host.windows says whether the session's desktop can raise windows (Linux only).
 export function hookEvent(raw, owner, env = process.env, at = Date.now(), host = { platform: process.platform, windows: false }) {
   if (!owner || isIgnored(raw, env)) return null;
   const { session_id: id, hook_event_name: event } = raw ?? {};
@@ -108,5 +113,7 @@ export function hookEvent(raw, owner, env = process.env, at = Date.now(), host =
   }
   // A process without a TTY outside Claude Desktop, such as claude -p in a script, has no tab to show.
   if (!owner.tty && event !== "SessionEnd") return null;
-  return { id, event, at, owner, cwd, app: terminalApp(env, host) };
+  const { app, target } = terminalApp(env, host);
+  if (target) return { id, event, at, owner, cwd, app, target };
+  return { id, event, at, owner, cwd, app };
 }
