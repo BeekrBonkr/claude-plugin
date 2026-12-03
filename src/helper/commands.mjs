@@ -5,6 +5,7 @@
 //   device     choose which device the plugin uses            from scripts/worklouder device <id>
 //   add-layer  add the Claude-CLI layer                       from scripts/worklouder add-layer
 //   setup-url  a setup page URL                               from /worklouder:setup and onboard
+//   stop       shut the helper down                           from scripts/worklouder port
 // ("ping" is answered by helper-connection.mjs itself.)
 
 // First-run setup opens on a session's first event. Claude Desktop starts spare sessions when it
@@ -14,7 +15,9 @@ function isFirstEvent(event) {
   return event?.event === "SessionStart";
 }
 
-export function createCommands({ sessions, device, lights, layers, setupServer, status, onActivity, isStopped }) {
+export function createCommands({
+  sessions, device, lights, layers, setupServer, status, onActivity, isStopped, stop,
+}) {
   return async function handleCommand(command, data) {
     if (isStopped()) throw new Error("The Work Louder helper is shutting down.");
     onActivity();
@@ -39,6 +42,10 @@ export function createCommands({ sessions, device, lights, layers, setupServer, 
         return device.addLayer(data, layers.cli, "cli");
       case "setup-url":
         return setupServer.createUrl({ automatic: data?.automatic, kind: data?.kind });
+      case "stop":
+        // Answer first, then close, so the caller gets the reply before the port is freed.
+        setImmediate(() => void stop());
+        return {};
       default:
         throw new Error("Unknown Work Louder command.");
     }

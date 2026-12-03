@@ -86,5 +86,7 @@ assert.equal(runtime.node_dist, "https://nodejs.org/dist");
 for (const arch of ["arm64", "x64"]) assert.match(runtime[`node_sha256_${arch}`], /^[a-f0-9]{64}$/);
 await access(new URL("../skills/setup/SKILL.md", import.meta.url));
 await access(new URL("../skills/status/SKILL.md", import.meta.url));
+const portSkill = await readFile(new URL("../skills/port/SKILL.md", import.meta.url), "utf8");
+assert.match(portSkill, /^allowed-tools: Bash\(\$\{CLAUDE_PLUGIN_ROOT\}\/scripts\/worklouder port:\*\)$/m);
 await access(new URL("../resources/setup/index.html", import.meta.url));
 console.log("Plugin manifests, hook launcher, and both device layers passed validation.");

@@ -11,12 +11,13 @@ Three kinds of process run the same entry point, `src/main.mjs`, through `script
 |---|---|---|---|
 | **Hook** | Claude Code, on every event in `hooks/hooks.json` | One event, then exits | `src/hook/` |
 | **Command** | You, or a skill: `/worklouder:setup`, `/worklouder:status`, `scripts/worklouder …` | One command, then exits | `src/cli/` |
-| **Helper** | The first hook or command that finds no helper running | Until idle for 90 s | `src/helper/` |
+| **Helper** | The first hook or command that finds no helper running | Until idle for 90 s, or until `port.json` names another port | `src/helper/` |
 
 Hooks and commands only report and ask. The helper keeps all state, talks to Input, and acts on key
 presses. There is never more than one helper.
 
-The helper stops itself only when no session holds a key. A stopped Claude Desktop session keeps its key
+The helper stops itself when idle only when no session holds a key. It also stops, sessions or not,
+within 5 s of `port.json` naming another port, and the next event starts a helper there. A stopped Claude Desktop session keeps its key
 until it is archived or deleted, so the helper keeps running after Claude Desktop quits: the key must keep
 its light and reopen the session when pressed.
 
@@ -45,7 +46,7 @@ the Node.js it is already running on.
 | Process | Chain |
 |---|---|
 | Hook | Claude Code → `hooks/hooks.json` → `scripts/worklouder hook` → `src/main.mjs hook` → `src/hook/hook.mjs` |
-| Skill command | `/worklouder:setup` or `/worklouder:status` → `skills/*/SKILL.md` → `scripts/worklouder setup` (or `status`) → `src/main.mjs` → `src/cli/commands.mjs` |
+| Skill command | `/worklouder:setup`, `/worklouder:status` or `/worklouder:port` → `skills/*/SKILL.md` → `scripts/worklouder setup` (or `status`, `port`) → `src/main.mjs` → `src/cli/commands.mjs` |
 | Terminal command | You → `scripts/worklouder device 2` (or `add-layer`) → `src/main.mjs` → `src/cli/commands.mjs` |
 | Helper | `callHelper()` in `src/shared/helper-connection.mjs` → `node src/main.mjs serve` → `src/helper/helper.mjs` |
 
@@ -92,7 +93,7 @@ src/
     keys.mjs                Agent Keys, joystick and New Chat
     lights.mjs              redraws the Agent Key lights after a change
     setup-server.mjs        the setup page and its API
-    maintenance.mjs         every 5 s: drop dead sessions, free archived desktop sessions, idle shutdown
+    maintenance.mjs         every 5 s: drop dead sessions, free archived desktop sessions, idle and port-change shutdown
     resources.mjs           loads the setup page, the two layers and the plugin version
 
   sessions/
@@ -106,9 +107,10 @@ src/
   device/device.mjs         the Input connection: pairing, device choice, lights, layers, key presses
 
   shared/
-    locations.mjs           the data folder, its files, and the helper's port
+    locations.mjs           the data folder, its files, and the helper's default port
     private-files.mjs       reading and writing files only this user can read
-    helper-connection.mjs   callHelper (hooks and commands) and listen (helper)
+    helper-port.mjs         the helper's port: the default, or the user's choice in port.json
+    helper-connection.mjs   callHelper and stopHelper (hooks and commands) and listen (helper)
 
 resources/
   claude-cli-layer.json     the Claude-CLI device layer
@@ -144,7 +146,8 @@ resources/
 | Sessions, selected session, last action | Helper memory | The helper stops; hooks rebuild it as sessions send events |
 | Setup page tokens | Helper memory | The helper stops; reopen setup |
 | Input credentials, chosen device, layers added, first-run setups done | `settings.json` in the data folder | Never; delete the file to start over |
-| Helper pid and command token | `runtime.json` in the data folder | Replaced by each new helper |
+| Helper pid, command token and bound port | `runtime.json` in the data folder | Replaced by each new helper |
+| The user's choice of helper port | `port.json` in the data folder | `/worklouder:port default` removes it |
 | Node.js downloaded by the plugin | `runtime/` in the data folder | Never |
 
 The data folder is `~/Library/Application Support/Work Louder/Claude Code`, or `WORKLOUDER_STATE_DIR`.
@@ -186,7 +189,7 @@ Each of these is outside the plugin's control. If one changes, this is what happ
 
 | Assumption | Where | If it breaks |
 |---|---|---|
-| The helper's port (40000–48999, derived from the data folder path) is free | `shared/locations.mjs` | The helper can't start: "Could not start the local Work Louder helper." Nothing on the device works. No fallback yet. |
+| The helper's port (40000–48999, derived from the data folder path, or the one in `port.json`) is free | `shared/locations.mjs`, `shared/helper-port.mjs` | The helper can't start, so nothing on the device works. Commands say "Port N is used by another app" and point to `/worklouder:port <number>`; hooks fail silently. There is no automatic fallback port. |
 | Input listens on port 19147 (or `WORKLOUDER_INPUT_PORT`) | `device/device.mjs` | Setup can't pair; status shows Input disconnected. |
 | Node.js 22.4 or later is available, or can be downloaded | `scripts/worklouder`, `scripts/install-node` | Hooks do nothing until Node.js is installed. |
 | `ps -o tty=,lstart=` output format | `sessions/identify.mjs` | No session is recognised; keys stay dark. |

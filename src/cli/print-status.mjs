@@ -1,4 +1,5 @@
 // The text /worklouder:status prints.
+import { defaultPort } from "../shared/locations.mjs";
 
 // Where an Agent Key's session runs.
 function describePlace(slot) {
@@ -13,8 +14,21 @@ function describeLayer(added) {
   return "not confirmed";
 }
 
+// The helper's port and where it comes from. Also used by `scripts/worklouder port`.
+export function describePort(port, source) {
+  if (source === "port.json") return `${port} (set in port.json)`;
+  return `${port} (default)`;
+}
+
+// Helpers from before the port command don't report their port, and they always used the default.
+function helperPort(status) {
+  if (status.port) return describePort(status.port, status.portSource);
+  return describePort(defaultPort, "default");
+}
+
 export function printStatus(status) {
   console.log(`Input: ${status.input}`);
+  console.log(`Helper port: ${helperPort(status)}`);
   for (const { id, deviceType } of status.devices) {
     let selected = "";
     if (id === status.selectedDevice) selected = " (selected)";
