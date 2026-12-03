@@ -36,10 +36,11 @@ Run T1 to T4, T6, T8 and T9 above in any Linux terminal, then these. Use a deskt
 |---|---|---|
 | L1 | Start `claude` in a terminal | Setup opens in the default browser. Status shows the session as `pts/N (window only)`. The data folder is `~/.local/share/work-louder/claude-code`. |
 | L2 | Open a second terminal window with `claude`, focus another app, and press each Agent Key | The matching terminal window comes forward. |
-| L3 | Press New Chat | Nothing opens; status says to start `claude` in a new tab yourself. |
-| L4 | On GNOME Wayland, disable Window Calls and start a new session | Status shows the session as `(lights only)`. |
-| L5 | Start `claude` inside tmux | Status shows `(lights only)`. |
-| L6 | With no Node.js 22.4 or later on PATH, delete the data folder's `runtime` and run `/worklouder:status` | It reports the download, then the `linux-x64` (or `linux-arm64`) Node.js is installed and used. |
+| L3 | Press New Chat in a terminal outside those in L4 | Nothing opens; status says to start `claude` in a new tab yourself. |
+| L4 | In kitty, WezTerm, Konsole or Ghostty, open two tabs with `claude`, then press each Agent Key and New Chat | The exact tab comes forward and the window is raised. New Chat opens a tab in the same window and folder running `claude`. |
+| L5 | On GNOME Wayland, disable Window Calls and start a new session | Status shows the session as `(lights only)`. |
+| L6 | Start `claude` inside tmux | Status shows `(lights only)`. |
+| L7 | With no Node.js 22.4 or later on PATH, delete the data folder's `runtime` and run `/worklouder:status` | It reports the download, then the `linux-x64` (or `linux-arm64`) Node.js is installed and used. |
 
 ## Claude Desktop
 

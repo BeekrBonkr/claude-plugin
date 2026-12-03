@@ -99,7 +99,7 @@ Limitations:
 
 ## Linux
 
-On Linux, every Claude Code session in a terminal lights its Agent Key, and pressing the key brings that session's terminal window to the front. This is the "window only" level: the plugin can't select a tab or split inside the window yet, so a terminal with several tabs comes forward on whichever tab was showing. `/worklouder:status` marks these sessions "(window only)". Where the desktop can't raise windows, sessions show lights only, as other terminals do on macOS.
+On Linux, every Claude Code session in a terminal lights its Agent Key. In kitty, WezTerm, Konsole and Ghostty, pressing the key selects the session's exact tab or split, and New Chat opens a tab next to it; see [Linux terminals](#linux-terminals). In other terminals, pressing the key brings the session's terminal window to the front. This is the "window only" level: the plugin can't select a tab or split inside the window yet, so a terminal with several tabs comes forward on whichever tab was showing. `/worklouder:status` marks these sessions "(window only)". Where the desktop can't raise windows, sessions show lights only, as other terminals do on macOS.
 
 The plugin finds the terminal by walking up from the Claude Code process to the nearest parent that owns a window, and asks the desktop to raise it:
 
@@ -115,12 +115,30 @@ Other Wayland compositors, such as COSMIC or wlroots desktops other than Sway, s
 
 Also on Linux:
 
-- **New Chat** isn't available yet: the plugin can't open a tab in an arbitrary terminal. The key reports that you need to start `claude` in a new tab yourself.
+- **New Chat** works in the terminals below. In other terminals the key reports that you need to start `claude` in a new tab yourself.
 - **Setup** opens in your default browser with `xdg-open`.
 - **Data folder** is `$XDG_DATA_HOME/work-louder/claude-code`, normally `~/.local/share/work-louder/claude-code`.
 - **Node.js** is the `linux-x64` or `linux-arm64` build from nodejs.org, checked with `sha256sum`.
 - **tmux and GNU screen** sessions show lights only, as on macOS.
 - **Claude Desktop** isn't covered on Linux.
+
+### Linux terminals
+
+In these terminals, Agent Keys and the joystick select the session's own tab or split and then raise the terminal's window as described above, and New Chat opens a tab in the selected session's window, in its project folder, running `claude`. The terminal is recognised from the variables it sets in the session's shell, when the session starts.
+
+| Terminal | What it needs | Tested | Notes |
+| --- | --- | --- | --- |
+| kitty | `allow_remote_control yes` (or `socket-only`) and a `listen_on` socket in `kitty.conf`, for example `listen_on unix:@kitty`. Restart kitty after changing them. | Not yet with the real app. | Without `listen_on` the key reports which settings to add. |
+| WezTerm | Nothing: uses `wezterm cli`, which comes with WezTerm. | Not yet with the real app. | Selecting a pane switches to its tab in WezTerm 20230326 and later. |
+| Konsole | Nothing to select tabs. For New Chat to start `claude`, Konsole 25.12 and later need **Enable the security sensitive parts of the DBus API** in Konsole's settings. | Not yet with the real app. | Without that setting New Chat still opens a tab in the project folder, and the key asks you to start `claude` there. |
+| Ghostty (GTK, Linux) | Nothing: uses Ghostty's D-Bus actions. Ghostty must keep its default application ID: a custom `class` in its config stops it. | Partly: Ghostty 1.4.0 on Nobara 44 (Fedora 44), GNOME 50.6 Wayland. New Chat and the select call work; switching between two tabs hasn't been watched yet. | New Chat starts `claude` through your login shell, and the shell stays open when `claude` exits. |
+
+These are covered on Linux only. On macOS, kitty and WezTerm sessions show lights only, as before.
+
+Limits:
+
+- **A terminal started from another terminal's shell** inherits that terminal's variables. If the outer terminal is one of these, its variables can win and the key selects the wrong terminal. Start terminals from the desktop instead.
+- **GNOME Terminal, Ptyxis and other VTE terminals** tell the shell nothing that identifies its tab, so they stay at the window-only level.
 
 ## Examples
 
