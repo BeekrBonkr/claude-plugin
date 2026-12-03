@@ -1,12 +1,14 @@
 # Work Louder for Claude Code
 
-Use a Codex Micro or Creator Micro V2 with Claude Code in Terminal, iTerm2 or Ghostty, or in Code sessions in the Claude desktop app, on macOS. The plugin uses InputKit to connect to the local WebSocket API in Work Louder Input. Input handles the hardware connection.
+Use a Codex Micro or Creator Micro V2 with Claude Code in Terminal, iTerm2 or Ghostty, or in Code sessions in the Claude desktop app, on macOS. On Linux, Agent Keys light up for terminal sessions and bring their terminal window forward; see [Linux](#linux). The plugin uses InputKit to connect to the local WebSocket API in Work Louder Input. Input handles the hardware connection.
 
-The plugin runs on Node.js, and you don't need to install it. If your `PATH` has Node.js 22.4 or later, the plugin uses it. Otherwise, the first time it runs, it downloads the official Node.js 22.23.4 for your Mac from nodejs.org (about 26 MB), checks it against the SHA-256 hash pinned in `scripts/node-runtime`, and keeps it for later sessions. Until the download finishes, the device lights stay off; setup opens on its own once it's done.
+The plugin runs on Node.js, and you don't need to install it. If your `PATH` has Node.js 22.4 or later, the plugin uses it. Otherwise, the first time it runs, it downloads the official Node.js 22.23.4 for your Mac or Linux computer from nodejs.org (about 26 MB on macOS, 30 MB on Linux), checks it against the SHA-256 hash pinned in `scripts/node-runtime`, and keeps it for later sessions. Until the download finishes, the device lights stay off; setup opens on its own once it's done.
 
 ## Platform support
 
-This plugin supports macOS only. Agent Keys depend on finding the exact tab, pane or desktop session that runs each Claude Code session. On macOS, Terminal, iTerm2 and Ghostty expose each tab's TTY through AppleScript, so the plugin can match sessions exactly, and Claude Desktop opens a session from a `claude://` link. Windows Terminal has no equivalent: nothing maps a running process to its tab or pane, so a Windows version couldn't reliably select the right session.
+This plugin is built for macOS, with basic Linux support. Agent Keys depend on finding the exact tab, pane or desktop session that runs each Claude Code session. On macOS, Terminal, iTerm2 and Ghostty expose each tab's TTY through AppleScript, so the plugin can match sessions exactly, and Claude Desktop opens a session from a `claude://` link. Windows Terminal has no equivalent: nothing maps a running process to its tab or pane, so a Windows version couldn't reliably select the right session.
+
+On Linux, the plugin finds each session through `/proc` and raises the window of the terminal it runs in, but can't yet select the session's tab inside that window. See [Linux](#linux).
 
 ## Install and set up
 
@@ -95,6 +97,31 @@ Limitations:
 - **Background sessions are not tracked.** Sessions started with `claude --bg` or moved to the background have no terminal tab of their own, so they don't light or use an Agent Key, even while open through `claude attach`. Use `claude agents` to manage them.
 - **Remote sessions are not tracked.** Claude Code sessions running remotely don't report to the device.
 
+## Linux
+
+On Linux, every Claude Code session in a terminal lights its Agent Key, and pressing the key brings that session's terminal window to the front. This is the "window only" level: the plugin can't select a tab or split inside the window yet, so a terminal with several tabs comes forward on whichever tab was showing. `/worklouder:status` marks these sessions "(window only)". Where the desktop can't raise windows, sessions show lights only, as other terminals do on macOS.
+
+The plugin finds the terminal by walking up from the Claude Code process to the nearest parent that owns a window, and asks the desktop to raise it:
+
+| Desktop | What you need | Tested | Known limits |
+| --- | --- | --- | --- |
+| GNOME on Wayland | The [Window Calls](https://extensions.gnome.org/extension/4724/window-calls/) extension, installed and enabled. GNOME has no other way for an app to raise another app's window. | Yes: GNOME Shell 50.6 on Nobara 44 (Fedora 44), Window Calls 21, with Ghostty 1.4.0 on the desktop, and Ptyxis 50.1 in a headless GNOME Shell 50.6. | Without the extension, sessions show lights only. |
+| X11 (any desktop, including GNOME on Xorg) | `xdotool` | Not yet on a real X11 session. | A terminal that runs several windows from one process raises its most recently created window, which may not be the session's. Minimized windows are found with a second search. |
+| KDE Plasma (Wayland or X11) | [`kdotool`](https://github.com/jinliu/kdotool) | Not yet on a real desktop. | Same as X11: a terminal with several windows raises the most recent one. |
+| Hyprland | Nothing: uses `hyprctl` | Not yet on a real desktop. | The plugin tries the Lua dispatcher of newer Hyprland releases first, then the older `focuswindow` form. |
+| Sway | Nothing: uses `swaymsg` | Not yet on a real desktop. | |
+
+Other Wayland compositors, such as COSMIC or wlroots desktops other than Sway, show lights only.
+
+Also on Linux:
+
+- **New Chat** isn't available yet: the plugin can't open a tab in an arbitrary terminal. The key reports that you need to start `claude` in a new tab yourself.
+- **Setup** opens in your default browser with `xdg-open`.
+- **Data folder** is `$XDG_DATA_HOME/work-louder/claude-code`, normally `~/.local/share/work-louder/claude-code`.
+- **Node.js** is the `linux-x64` or `linux-arm64` build from nodejs.org, checked with `sha256sum`.
+- **tmux and GNU screen** sessions show lights only, as on macOS.
+- **Claude Desktop** isn't covered on Linux.
+
 ## Examples
 
 - **Run several sessions at once.** Start Claude Code in a few Terminal, iTerm2 or Ghostty tabs. Each session lights its own Agent Key: blue while it works, amber when it waits for you, green when it's done. Press a key to jump to that session's tab, or push the joystick left or right to step through them.
@@ -106,11 +133,12 @@ Limitations:
 Run `/worklouder:status` first. It shows the Input connection, the selected device, the Agent Key slots, the last control result and the Node.js in use.
 
 - **The lights stay off and status says Input is disconnected.** Open Work Louder Input, make sure it's a version with the WebSocket API, and connect your Micro. The plugin reconnects on its own; run `/worklouder:status` again after a few seconds.
-- **Status says Work Louder is downloading Node.js, or that it needs Node.js 22.4 or later.** The first run downloads Node.js from nodejs.org. Check that your Mac can reach nodejs.org, or install Node.js 22.4 or later yourself, then run `/worklouder:status` again.
+- **Status says Work Louder is downloading Node.js, or that it needs Node.js 22.4 or later.** The first run downloads Node.js from nodejs.org. Check that your computer can reach nodejs.org, or install Node.js 22.4 or later yourself, then run `/worklouder:status` again.
 - **"Input authorization was revoked", or you denied the request.** Run `/worklouder:setup` and approve **Work Louder for Claude Code** in Input.
 - **The keys light up but pressing them does nothing.** Select the **Claude-CLI** or **Claude-Desktop** layer on the device. If status says Input couldn't find the Agent Keys, run `/worklouder:setup` and add the layer.
 - **A key reports that the helper needs permission to control an app.** Allow it in **System Settings → Privacy & Security → Automation**, then press the key again.
 - **A session's key lights but can't be selected.** The session runs outside Terminal, iTerm2, Ghostty and Claude Desktop, or inside tmux or screen. See [Supported terminals and limitations](#supported-terminals-and-limitations).
+- **On Linux, keys show lights only, or report a missing tool.** Install what your desktop needs, as listed in [Linux](#linux), then start a new Claude Code session: the plugin checks the desktop when a session sends an event.
 - **Model picker does nothing.** In a terminal, set Option to act as Meta, as described in [Controls](#controls). In Claude Desktop, select the **Claude-Desktop** layer: the CLI layer's shortcuts don't work there.
 - **A desktop key stays lit after you closed the session.** Only archiving or deleting a session frees its key; a session that's still in Claude Desktop's sidebar keeps it.
 - **"Port … is used by another app."** Another app took the port the helper listens on. Pick a free one, as described in [Change the helper port](#change-the-helper-port).
@@ -131,10 +159,10 @@ Outside Claude Code, run `scripts/worklouder port` with the same arguments from 
 - **Hooks.** Claude Code runs `scripts/worklouder` on session, prompt, tool and permission events. The hooks forward only session identity (including Claude Desktop's session ID), lifecycle, process and terminal information, and the working directory to the local helper. They never send prompts, responses or tool input and output.
 - **Local helper.** The plugin starts one helper process when a session or setup command needs it. It connects to Input at `ws://127.0.0.1:19147/input`, reconnects with saved Input authorization, shares one device connection across sessions, and exits after about 90 seconds with no active sessions or setup activity.
 - **Setup page.** The setup page is served only on loopback, uses an ephemeral bearer token removed from the address bar, rejects other browser origins, and requires a current device and profile confirmation before each layer write. It opens in your browser once for the Claude-CLI layer and once for the Claude-Desktop layer, on the first session of each kind.
-- **Terminal control.** Agent Keys, joystick switching and New Chat use AppleScript to select a tab by its TTY or open a new one in Terminal, iTerm2 or Ghostty. macOS asks before each app is controlled the first time.
+- **Terminal control.** Agent Keys, joystick switching and New Chat use AppleScript to select a tab by its TTY or open a new one in Terminal, iTerm2 or Ghostty. macOS asks before each app is controlled the first time. On Linux, the keys read `/proc` to find the terminal's process and raise its window with the desktop's tool listed in [Linux](#linux).
 - **Claude Desktop.** For desktop sessions, the keys open `claude://code/` links with `open` and bring Claude Desktop to the front. The helper reads, but never changes, Claude Desktop's session records to learn when a session is archived or deleted.
-- **Network.** The plugin talks only to Input on your Mac. The one exception is the Node.js download from nodejs.org, which happens only when no Node.js 22.4 or later is on your `PATH`. When Claude Code installs the plugin, it may also install the pinned InputKit version from the npm registry because the plugin includes `package-lock.json`; the plugin already ships the same version.
-- **Stored files.** Saved pairing and device selection use a private file in `~/Library/Application Support/Work Louder/Claude Code`; a port you choose is saved next to it in `port.json`. A downloaded Node.js is kept in its `runtime` folder. Uninstalling the plugin doesn't remove that folder; `/worklouder:status` shows which Node.js the plugin uses, and you can delete the folder after uninstalling.
+- **Network.** The plugin talks only to Input on your computer. The one exception is the Node.js download from nodejs.org, which happens only when no Node.js 22.4 or later is on your `PATH`. When Claude Code installs the plugin, it may also install the pinned InputKit version from the npm registry because the plugin includes `package-lock.json`; the plugin already ships the same version.
+- **Stored files.** Saved pairing and device selection use a private file in `~/Library/Application Support/Work Louder/Claude Code` (on Linux, `~/.local/share/work-louder/claude-code`); a port you choose is saved next to it in `port.json`. A downloaded Node.js is kept in its `runtime` folder. Uninstalling the plugin doesn't remove that folder; `/worklouder:status` shows which Node.js the plugin uses, and you can delete the folder after uninstalling.
 
 ## Develop
 
@@ -142,7 +170,7 @@ Outside Claude Code, run `scripts/worklouder port` with the same arguments from 
 
 Run `npm ci --ignore-scripts`, `npm test`, and `npm run validate`. For development from source, use Node 22.4 or later on PATH or set `WORKLOUDER_NODE_PATH` to its executable.
 
-To move to a newer Node.js, change `node_version` in `scripts/node-runtime` and replace both hashes with the `darwin-arm64.tar.xz` and `darwin-x64.tar.xz` entries from that release's `SHASUMS256.txt`. The next run downloads the new version and removes the old one.
+To move to a newer Node.js, change `node_version` in `scripts/node-runtime` and replace the four hashes with the `darwin-arm64.tar.xz`, `darwin-x64.tar.xz`, `linux-arm64.tar.xz` and `linux-x64.tar.xz` entries from that release's `SHASUMS256.txt`. The next run downloads the new version and removes the old one.
 
 InputKit has no runtime dependencies, and its installed copy in `node_modules/@worklouder/input-kit` is committed so the plugin works without `npm install`. After changing its version, run `npm install` and commit the updated folder; `npm run validate` checks that it matches the lockfile. `ws` is a development dependency for the tests only.
 

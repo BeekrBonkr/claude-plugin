@@ -31,6 +31,7 @@ its light and reopen the session when pressed.
  ┌──────────────┐  callHelper("status") │ setup server · maintenance   │
  │ command      │ ─────────────────────► │                              │ ── AppleScript ──► Terminal / iTerm2 / Ghostty
  └──────────────┘                        │                              │ ── claude:// ────► Claude Desktop
+                                         │                              │ ── desktop tool ─► terminal window (Linux)
  ┌──────────────┐  /setup/api/*          │                              │
  │ setup page   │ ─────────────────────► │                              │
  │ (browser)    │   token from the URL   └──────────────────────────────┘
@@ -69,8 +70,8 @@ started it, which the script has already checked.
 2. It takes a `runtime/.lock` folder so only one download runs. A lock older than 15 minutes was left by a
    download that died, and is replaced.
 3. After a failure, hooks wait an hour before trying again (`runtime/.failed`); commands pass `--now`.
-4. It downloads the build for the Mac's hardware from nodejs.org, checks its SHA-256, extracts `bin/node`,
-   and checks that it runs.
+4. It downloads the build for the hardware from nodejs.org (`darwin-*` on macOS, `linux-*` on Linux),
+   checks its SHA-256 (`shasum` on macOS, `sha256sum` on Linux), extracts `bin/node`, and checks that it runs.
 5. It installs it, removes older versions, and runs `src/main.mjs onboard` with it to open first-run
    setup, because the session that needed it started without Node.js.
 
@@ -102,6 +103,8 @@ src/
     sessions.mjs            the session list: the rules for slots and state, no system calls
     open-session.mjs        bring a session forward or open a new one, in any app
     terminals.mjs           AppleScript for Terminal, iTerm2 and Ghostty
+    windows.mjs             Linux: raise a session's terminal window on GNOME, KDE, Hyprland, Sway or X11
+    linux-processes.mjs     Linux: a process's TTY, start time and parents, from /proc
     desktop.mjs             claude:// links and Claude Desktop's session files
 
   device/device.mjs         the Input connection: pairing, device choice, lights, layers, key presses
@@ -122,9 +125,10 @@ resources/
 
 1. Claude Code runs `scripts/worklouder hook`. The script picks a Node.js, sets `WORKLOUDER_OWNER_PID`
    to the Claude Code process, and runs `src/main.mjs hook`.
-2. `hook/hook.mjs` reads the event and runs `ps` on that process for its TTY and start time.
+2. `hook/hook.mjs` reads the event and runs `ps` on that process for its TTY and start time (on Linux it
+   reads `/proc/<pid>/stat` instead, and checks whether the desktop can raise windows).
 3. `sessions/identify.mjs` decides whether the event is tracked, and where the session runs: a
-   terminal app (from `TERM_PROGRAM`) or Claude Desktop (from `CLAUDE_CODE_ENTRYPOINT` and
+   terminal app (from `TERM_PROGRAM`; on Linux, `window` when the desktop can raise windows) or Claude Desktop (from `CLAUDE_CODE_ENTRYPOINT` and
    `CLAUDE_CODE_HOST_SESSION_ID`).
 4. `callHelper("event")` sends it to the helper, starting the helper first if needed.
 5. The helper's `Sessions.receive()` updates the session, and the lights redraw.
@@ -137,7 +141,7 @@ resources/
 2. `device.mjs` passes it on if it came from the selected device.
 3. `helper/keys.mjs` counts it once and queues it.
 4. `sessions/open-session.mjs` brings the session forward: AppleScript for a terminal tab, a
-   `claude://code/continue` link for Claude Desktop.
+   `claude://code/continue` link for Claude Desktop, or on Linux the desktop's tool for the terminal window.
 
 ## Where state lives
 
@@ -150,7 +154,9 @@ resources/
 | The user's choice of helper port | `port.json` in the data folder | `/worklouder:port default` removes it |
 | Node.js downloaded by the plugin | `runtime/` in the data folder | Never |
 
-The data folder is `~/Library/Application Support/Work Louder/Claude Code`, or `WORKLOUDER_STATE_DIR`.
+The data folder is `~/Library/Application Support/Work Louder/Claude Code` on macOS and
+`$XDG_DATA_HOME/work-louder/claude-code` (normally `~/.local/share/work-louder/claude-code`) on Linux, or
+`WORKLOUDER_STATE_DIR`. `scripts/state-dir` and `shared/locations.mjs` must pick the same folder.
 
 ## How Claude Desktop sessions behave
 
@@ -193,6 +199,9 @@ Each of these is outside the plugin's control. If one changes, this is what happ
 | Input listens on port 19147 (or `WORKLOUDER_INPUT_PORT`) | `device/device.mjs` | Setup can't pair; status shows Input disconnected. |
 | Node.js 22.4 or later is available, or can be downloaded | `scripts/worklouder`, `scripts/install-node` | Hooks do nothing until Node.js is installed. |
 | `ps -o tty=,lstart=` output format | `sessions/identify.mjs` | No session is recognised; keys stay dark. |
+| Linux: `/proc/<pid>/stat` field layout, and pseudo-terminals on device majors 136–143 | `sessions/linux-processes.mjs` | No session is recognised; keys stay dark. |
+| Linux: the terminal's window belongs to a process above the session (not a separate server process) | `sessions/windows.mjs` | The key reports that the window could not be found. |
+| Linux: the Window Calls extension's `List` and `Activate` methods | `sessions/windows.mjs` | GNOME Wayland sessions show lights only, or report that the extension needs an update. |
 | Terminal, iTerm2 and Ghostty AppleScript dictionaries expose each tab's TTY | `sessions/terminals.mjs` | Agent Keys can't bring tabs forward; the error names the app. Ghostty needs 1.4 or later. |
 | Claude Desktop sets `CLAUDE_CODE_ENTRYPOINT=claude-desktop` and `CLAUDE_CODE_HOST_SESSION_ID=local_…` for hooks | `sessions/identify.mjs` | Desktop sessions are ignored (no TTY), so they get no keys. |
 | `claude://code/continue?session=…` opens a specific session. **Undocumented**: it backs the app's "Continue Last Claude Code Session" menu item | `sessions/desktop.mjs` | Agent Keys stop switching Claude Desktop sessions. |
