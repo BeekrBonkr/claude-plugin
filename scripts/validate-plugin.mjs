@@ -84,6 +84,8 @@ const runtime = Object.fromEntries((await readFile(new URL("node-runtime", impor
 assert.match(runtime.node_version, /^22\.\d+\.\d+$/);
 assert.equal(runtime.node_dist, "https://nodejs.org/dist");
 for (const arch of ["arm64", "x64"]) assert.match(runtime[`node_sha256_${arch}`], /^[a-f0-9]{64}$/);
+for (const arch of ["arm64", "x64"]) assert.match(runtime[`node_sha256_linux_${arch}`], /^[a-f0-9]{64}$/);
+await access(new URL("state-dir", import.meta.url));
 await access(new URL("../skills/setup/SKILL.md", import.meta.url));
 await access(new URL("../skills/status/SKILL.md", import.meta.url));
 const portSkill = await readFile(new URL("../skills/port/SKILL.md", import.meta.url), "utf8");

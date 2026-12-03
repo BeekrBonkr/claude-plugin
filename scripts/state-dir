@@ -1,0 +1,13 @@
+# Sourced by scripts/worklouder and scripts/install-node: sets $state to the plugin's data folder.
+# src/shared/locations.mjs picks the same folder for the JavaScript.
+if [ -n "${WORKLOUDER_STATE_DIR:-}" ]; then
+  state=$WORKLOUDER_STATE_DIR
+elif [ "$(uname -s)" = "Linux" ]; then
+  # The XDG Base Directory specification says to ignore a relative XDG_DATA_HOME.
+  case "${XDG_DATA_HOME:-}" in
+    /*) state="$XDG_DATA_HOME/work-louder/claude-code" ;;
+    *) state="$HOME/.local/share/work-louder/claude-code" ;;
+  esac
+else
+  state="$HOME/Library/Application Support/Work Louder/Claude Code"
+fi

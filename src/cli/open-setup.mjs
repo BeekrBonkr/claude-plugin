@@ -3,15 +3,19 @@ import { spawn } from "node:child_process";
 import { callHelper } from "../shared/helper-connection.mjs";
 import { isDesktop } from "../sessions/identify.mjs";
 
-export async function openBrowser(url) {
+// The command that opens a URL in the user's default browser.
+const OPENERS = { darwin: "/usr/bin/open", linux: "xdg-open" };
+
+export async function openBrowser(url, platform = process.platform) {
   // Tests set this to check the URL without opening a browser.
   if (process.env.WORKLOUDER_NO_OPEN === "1") return;
-  if (process.platform !== "darwin") throw new Error("Opening setup is currently supported on macOS.");
+  const opener = OPENERS[platform];
+  if (!opener) throw new Error("Opening setup is currently supported on macOS and Linux.");
   const environment = { ...process.env };
   delete environment.NODE_OPTIONS;
   delete environment.NODE_REPL_EXTERNAL_MODULE;
   await new Promise((resolve, reject) => {
-    const child = spawn("/usr/bin/open", [url], { detached: true, stdio: "ignore", env: environment });
+    const child = spawn(opener, [url], { detached: true, stdio: "ignore", env: environment });
     child.once("error", reject);
     child.once("spawn", () => {
       child.unref();

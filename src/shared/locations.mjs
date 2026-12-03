@@ -1,11 +1,22 @@
 import { createHash } from "node:crypto";
 import { homedir } from "node:os";
-import { join, resolve } from "node:path";
+import { isAbsolute, join, resolve } from "node:path";
 
-// Everything the plugin keeps on disk lives in one private folder.
+// Everything the plugin keeps on disk lives in one private folder: Application Support on macOS, the
+// XDG data folder on Linux. scripts/state-dir picks the same folder for the shell scripts.
 // Tests point WORKLOUDER_STATE_DIR at a temporary folder so they never touch the real one.
-export const directory = resolve(process.env.WORKLOUDER_STATE_DIR
-  || join(homedir(), "Library", "Application Support", "Work Louder", "Claude Code"));
+export function dataDirectory(env = process.env, platform = process.platform) {
+  if (env.WORKLOUDER_STATE_DIR) return resolve(env.WORKLOUDER_STATE_DIR);
+  if (platform === "linux") {
+    // The XDG Base Directory specification says to ignore a relative XDG_DATA_HOME.
+    let data = join(homedir(), ".local", "share");
+    if (env.XDG_DATA_HOME && isAbsolute(env.XDG_DATA_HOME)) data = env.XDG_DATA_HOME;
+    return resolve(data, "work-louder", "claude-code");
+  }
+  return resolve(join(homedir(), "Library", "Application Support", "Work Louder", "Claude Code"));
+}
+
+export const directory = dataDirectory();
 
 // Pairing credentials, the chosen device, and which layers and first-run setups are done.
 export const settingsFile = join(directory, "settings.json");
