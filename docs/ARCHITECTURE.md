@@ -16,6 +16,10 @@ Three kinds of process run the same entry point, `src/main.mjs`, through `script
 Hooks and commands only report and ask. The helper keeps all state, talks to Input, and acts on key
 presses. There is never more than one helper.
 
+The helper stops itself only when no session holds a key. A stopped Claude Desktop session keeps its key
+until it is archived or deleted, so the helper keeps running after Claude Desktop quits: the key must keep
+its light and reopen the session when pressed.
+
 ```
  Claude Code (terminal or Claude Desktop)
         │ hook event (stdin JSON + environment)
