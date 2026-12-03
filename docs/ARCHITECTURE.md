@@ -11,12 +11,13 @@ Three kinds of process run the same entry point, `src/main.mjs`, through `script
 |---|---|---|---|
 | **Hook** | Claude Code, on every event in `hooks/hooks.json` | One event, then exits | `src/hook/` |
 | **Command** | You, or a skill: `/worklouder:setup`, `/worklouder:status`, `scripts/worklouder …` | One command, then exits | `src/cli/` |
-| **Helper** | The first hook or command that finds no helper running | Until idle for 90 s | `src/helper/` |
+| **Helper** | The first hook or command that finds no helper running | Until idle for 90 s, or until `port.json` names another port | `src/helper/` |
 
 Hooks and commands only report and ask. The helper keeps all state, talks to Input, and acts on key
 presses. There is never more than one helper.
 
-The helper stops itself only when no session holds a key. A stopped Claude Desktop session keeps its key
+The helper stops itself when idle only when no session holds a key. It also stops, sessions or not,
+within 5 s of `port.json` naming another port, and the next event starts a helper there. A stopped Claude Desktop session keeps its key
 until it is archived or deleted, so the helper keeps running after Claude Desktop quits: the key must keep
 its light and reopen the session when pressed.
 
@@ -92,7 +93,7 @@ src/
     keys.mjs                Agent Keys, joystick and New Chat
     lights.mjs              redraws the Agent Key lights after a change
     setup-server.mjs        the setup page and its API
-    maintenance.mjs         every 5 s: drop dead sessions, free archived desktop sessions, idle shutdown
+    maintenance.mjs         every 5 s: drop dead sessions, free archived desktop sessions, idle and port-change shutdown
     resources.mjs           loads the setup page, the two layers and the plugin version
 
   sessions/

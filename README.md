@@ -124,7 +124,7 @@ The plugin's local helper listens on `127.0.0.1`. The port is chosen from the da
 - `/worklouder:port 45123` uses port 45123. Any port from 1024 to 65535 works.
 - `/worklouder:port default` goes back to the default.
 
-Outside Claude Code, run `scripts/worklouder port` with the same arguments from the plugin folder. A change stops the running helper, and the next Claude Code event starts it on the new port. Your choice is saved in `port.json` in the data folder and applies to Claude Code in the terminal and in Claude Desktop. Use the command instead of editing the file; if the file is invalid, commands report it rather than falling back to the default.
+Outside Claude Code, run `scripts/worklouder port` with the same arguments from the plugin folder. The command refuses a port another app already uses. A change stops the running helper, and the next Claude Code event starts it on the new port. Your choice is saved in `port.json` in the data folder and applies to Claude Code in the terminal and in Claude Desktop. Use the command instead of editing the file; if the file is invalid, commands report it rather than falling back to the default.
 
 ## What the plugin runs, stores and sends
 
