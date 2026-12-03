@@ -122,6 +122,8 @@ resources/
    `CLAUDE_CODE_HOST_SESSION_ID`).
 4. `callHelper("event")` sends it to the helper, starting the helper first if needed.
 5. The helper's `Sessions.receive()` updates the session, and the lights redraw.
+6. If this is the session's first event and first-run setup hasn't been shown for its layer type, the
+   helper's answer carries a setup URL, and the hook opens it in the browser.
 
 ## One key press, step by step
 

@@ -1,6 +1,6 @@
 // Runs once per Claude Code hook event (hooks/hooks.json), then exits. It works out which session
 // the event belongs to and passes it to the helper, which keeps all state.
-import { openSetup } from "../cli/open-setup.mjs";
+import { openBrowser } from "../cli/open-setup.mjs";
 import { callHelper } from "../shared/helper-connection.mjs";
 import { hookEvent, readOwner } from "../sessions/identify.mjs";
 
@@ -26,13 +26,6 @@ async function findOwner(pid, eventName) {
   return null;
 }
 
-// First-run setup opens on a session's first event. Claude Desktop starts spare sessions when it
-// launches, so a desktop session's first event is its first prompt, not SessionStart.
-function isFirstEvent(event) {
-  if (event.app === "desktop") return event.event === "UserPromptSubmit";
-  return event.event === "SessionStart";
-}
-
 export async function runHook() {
   try {
     if (process.env.CLAUDE_CODE_REMOTE === "true") return;
@@ -46,8 +39,10 @@ export async function runHook() {
     if (!event) return;
     // Ending a session never starts a helper: with none running there's nothing to end.
     const start = event.event !== "SessionEnd";
-    await callHelper("event", event, { startup: 1100, timeout: 450, start });
-    if (isFirstEvent(event)) await openSetup(true);
+    const reply = await callHelper("event", event, { startup: 1100, timeout: 450, start });
+    // The helper sends a setup URL when this is the session's first event and first-run setup
+    // hasn't been shown yet for its layer type.
+    if (reply?.setupUrl) await openBrowser(reply.setupUrl);
   } catch {
     // A device or helper failure must never interrupt Claude Code.
   }

@@ -3,7 +3,7 @@ import { spawn } from "node:child_process";
 import { callHelper } from "../shared/helper-connection.mjs";
 import { isDesktop } from "../sessions/identify.mjs";
 
-async function openBrowser(url) {
+export async function openBrowser(url) {
   // Tests set this to check the URL without opening a browser.
   if (process.env.WORKLOUDER_NO_OPEN === "1") return;
   if (process.platform !== "darwin") throw new Error("Opening setup is currently supported on macOS.");
