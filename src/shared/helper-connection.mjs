@@ -132,6 +132,19 @@ export async function callHelper(command, data, { startup = 1500, timeout = 800,
   throw new Error("Could not start the local Work Louder helper.");
 }
 
+// Helpers from before the port command don't know "stop" and answer it with an error. They shut
+// down cleanly on SIGTERM, and the ping in findRunningHelper() has already shown that this pid is
+// our helper, so the signal can't reach another process.
+async function askToStop(port, helper) {
+  try {
+    await request(port, helper.token, "stop", null, STOP_REQUEST_TIMEOUT);
+  } catch (error) {
+    // No status means no answer at all, which isn't the old-helper case.
+    if (!error.status) throw error;
+    process.kill(helper.pid, "SIGTERM");
+  }
+}
+
 // Stops the running helper, so the next call starts one on the port now in port.json. Returns
 // false when no helper answers. Only a process that answers the ping with the token and pid from
 // runtime.json is asked to stop.
@@ -143,7 +156,7 @@ export async function stopHelper() {
   if (isValidPort(runtime?.port)) port = runtime.port;
   const helper = await findRunningHelper(port);
   if (!helper) return false;
-  await request(port, helper.token, "stop", null, STOP_REQUEST_TIMEOUT);
+  await askToStop(port, helper);
   const deadline = Date.now() + STOP_TIMEOUT;
   while (Date.now() < deadline) {
     if (!await acceptsConnections(port)) return true;

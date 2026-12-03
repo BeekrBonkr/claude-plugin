@@ -184,6 +184,39 @@ test("stopHelper leaves alone a process that does not answer as our helper", asy
   assert.deepEqual(commands, ["ping"]);
 });
 
+test("stopHelper stops a helper from before the stop command with SIGTERM", async (t) => {
+  // Stands in for an older helper: it answers ping with its pid and rejects every other command.
+  const token = "b".repeat(64);
+  const script = `
+    const http = require("node:http");
+    const server = http.createServer((req, res) => {
+      let body = "";
+      req.on("data", (part) => { body += part; });
+      req.on("end", () => {
+        const { command } = JSON.parse(body);
+        res.setHeader("Content-Type", "application/json");
+        if (command === "ping") return res.end(JSON.stringify({ pid: process.pid }));
+        res.writeHead(400).end(JSON.stringify({ error: "Unknown Work Louder command." }));
+      });
+    });
+    process.on("SIGTERM", () => server.close());
+    server.listen(0, "127.0.0.1", () => console.log(server.address().port));
+  `;
+  const { spawn } = await import("node:child_process");
+  const old = spawn(process.execPath, ["-e", script], { stdio: ["ignore", "pipe", "inherit"] });
+  t.after(() => stopProcess(old.pid));
+  const [line] = await once(old.stdout, "data");
+  const port = Number(String(line).trim());
+  const runtimeFile = join(temporary, "runtime.json");
+  t.after(() => rm(runtimeFile, { force: true }));
+  await writeFile(runtimeFile, JSON.stringify({ pid: old.pid, token, port }), { mode: 0o600 });
+
+  const exited = once(old, "exit");
+  assert.equal(await local.stopHelper(), true);
+  await exited;
+  assert.equal(await acceptsConnections(port), false);
+});
+
 test("changing the port stops the running helper and the next call uses the new port", async (t) => {
   const first = await freePort();
   const second = await freePort();
