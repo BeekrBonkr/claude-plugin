@@ -10,7 +10,6 @@
 //   POST /setup/api/device       choose which device the plugin uses
 //   POST /setup/api/add-layer    add the layer to the device's active profile
 import { randomBytes } from "node:crypto";
-import { localOrigin } from "../shared/locations.mjs";
 
 // Only the most recent setup pages keep working.
 const MAX_SETUP_PAGES = 8;
@@ -35,7 +34,8 @@ function isJsonPost(req) {
 
 // device: the Device.  status(): the helper's status.  layers: layer definitions by type.
 // setupPage: { html, script, style }.  onActivity(): keeps the helper from shutting down.
-export function createSetupServer({ device, status, layers, setupPage, onActivity }) {
+// origin: the helper's http://127.0.0.1:<port>.
+export function createSetupServer({ device, status, layers, setupPage, onActivity, origin }) {
   // Token → layer type.
   const tokens = new Map();
   const assets = new Map([
@@ -53,7 +53,7 @@ export function createSetupServer({ device, status, layers, setupPage, onActivit
     const token = randomBytes(32).toString("hex");
     tokens.set(token, layerKind);
     if (tokens.size > MAX_SETUP_PAGES) tokens.delete(tokens.keys().next().value);
-    return { url: `${localOrigin}/setup/#${token}` };
+    return { url: `${origin}/setup/#${token}` };
   }
 
   // The layer type the request's token installs, or null for a missing or unknown token.

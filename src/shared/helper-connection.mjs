@@ -1,17 +1,22 @@
 // How short-lived processes (hooks and commands) talk to the long-running helper.
-// The helper serves HTTP on 127.0.0.1 at the port from locations.mjs. Commands are POST / with
+// The helper serves HTTP on 127.0.0.1 at the port from helper-port.mjs. Commands are POST / with
 // the token from runtime.json; the setup page uses its own routes under /setup.
 import { randomBytes } from "node:crypto";
 import { spawn } from "node:child_process";
 import http from "node:http";
+import net from "node:net";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
-import { host, localOrigin, port, runtimeFile } from "./locations.mjs";
+import { helperAddress, isValidPort } from "./helper-port.mjs";
+import { defaultPort, host, runtimeFile } from "./locations.mjs";
 import { prepareDirectory, readPrivate, writePrivate } from "./private-files.mjs";
 
 const MAX_MESSAGE_SIZE = 32768;
 const PING_TIMEOUT = 180;
 const RETRY_EVERY = 40;
+const CONNECT_TIMEOUT = 300;
+const STOP_REQUEST_TIMEOUT = 800;
+const STOP_TIMEOUT = 2000;
 
 async function readBody(stream) {
   const parts = [];
@@ -29,7 +34,7 @@ function sendJson(res, code, value) {
   res.writeHead(code).end(JSON.stringify(value));
 }
 
-function request(token, command, data, timeout) {
+function request(port, token, command, data, timeout) {
   return new Promise((resolveRequest, reject) => {
     const body = JSON.stringify({ command, data });
     const req = http.request({
@@ -62,14 +67,33 @@ function isValidRuntime(runtime) {
   return Number.isSafeInteger(runtime.pid) && runtime.pid > 1;
 }
 
-// Returns the runtime record of a helper that answers, or null. The ping must return the pid in
-// runtime.json, so a file left behind by a helper that died doesn't count.
-async function findRunningHelper() {
+// Returns the runtime record of a helper that answers on `port`, or null. The ping must return the
+// pid in runtime.json, so a file left behind by a helper that died doesn't count.
+async function findRunningHelper(port) {
   const runtime = await readPrivate(runtimeFile);
   if (!isValidRuntime(runtime)) return null;
-  const health = await request(runtime.token, "ping", null, PING_TIMEOUT).catch(() => null);
+  const health = await request(port, runtime.token, "ping", null, PING_TIMEOUT).catch(() => null);
   if (health?.pid !== runtime.pid) return null;
   return runtime;
+}
+
+// True when something accepts TCP connections on the port.
+function acceptsConnections(port) {
+  return new Promise((resolveCheck) => {
+    const socket = net.connect({ host, port });
+    const finish = (open) => {
+      socket.destroy();
+      resolveCheck(open);
+    };
+    socket.setTimeout(CONNECT_TIMEOUT, () => finish(false));
+    socket.once("connect", () => finish(true));
+    socket.once("error", () => finish(false));
+  });
+}
+
+function portTakenError(port) {
+  return new Error(`Port ${port} is used by another app. `
+    + "Choose another with /worklouder:port <number> (or scripts/worklouder port <number>).");
 }
 
 // Starts `node main.mjs serve` detached, so the helper outlives the hook or command that started it.
@@ -88,12 +112,13 @@ function startHelper() {
 //   timeout  how long the command itself may take
 export async function callHelper(command, data, { startup = 1500, timeout = 800, start = true } = {}) {
   await prepareDirectory();
+  const { port } = await helperAddress();
   const deadline = Date.now() + startup;
   let started = false;
   do {
-    const helper = await findRunningHelper();
+    const helper = await findRunningHelper(port);
     // Sent once, outside the retry loop: a command may have taken effect even if its answer was lost.
-    if (helper) return request(helper.token, command, data, timeout);
+    if (helper) return request(port, helper.token, command, data, timeout);
     if (!start) return null;
     if (!started) {
       startHelper();
@@ -101,19 +126,43 @@ export async function callHelper(command, data, { startup = 1500, timeout = 800,
     }
     await delay(RETRY_EVERY);
   } while (Date.now() < deadline);
+  // Our helper never answered. If something still holds the port, it isn't ours: the helper we
+  // started exited on EADDRINUSE, and the user has to choose another port.
+  if (await acceptsConnections(port)) throw portTakenError(port);
   throw new Error("Could not start the local Work Louder helper.");
 }
 
-// The helper side. `handleCommand(command, data)` answers commands; `handleWebRequest` gets every
-// other request and returns false when it doesn't handle it. Returns null when another helper
-// already holds the port.
-export async function listen(handleCommand, handleWebRequest) {
+// Stops the running helper, so the next call starts one on the port now in port.json. Returns
+// false when no helper answers. Only a process that answers the ping with the token and pid from
+// runtime.json is asked to stop.
+export async function stopHelper() {
+  const runtime = await readPrivate(runtimeFile);
+  // runtime.json records the port the helper bound, which may differ from port.json by now.
+  // Helpers from before port.json existed didn't record it and always used the default.
+  let port = defaultPort;
+  if (isValidPort(runtime?.port)) port = runtime.port;
+  const helper = await findRunningHelper(port);
+  if (!helper) return false;
+  await request(port, helper.token, "stop", null, STOP_REQUEST_TIMEOUT);
+  const deadline = Date.now() + STOP_TIMEOUT;
+  while (Date.now() < deadline) {
+    if (!await acceptsConnections(port)) return true;
+    await delay(RETRY_EVERY);
+  }
+  throw new Error(`The Work Louder helper (pid ${helper.pid}) did not stop. Quit it and try again.`);
+}
+
+// The helper side. `address` comes from helperAddress(). `handleCommand(command, data)` answers
+// commands; `handleWebRequest` gets every other request and returns false when it doesn't handle
+// it. Returns null when another process already holds the port.
+export async function listen(address, handleCommand, handleWebRequest) {
   await prepareDirectory();
+  const { port, origin } = address;
   const token = randomBytes(32).toString("hex");
 
   async function handleWeb(req, res) {
     try {
-      const handled = await handleWebRequest(req, res, { origin: localOrigin, readJson: () => readBody(req) });
+      const handled = await handleWebRequest(req, res, { origin, readJson: () => readBody(req) });
       if (!handled) sendJson(res, 404, { error: "Not found." });
     } catch (error) {
       if (res.headersSent) res.end();
@@ -152,7 +201,8 @@ export async function listen(handleCommand, handleWebRequest) {
   try {
     await new Promise((ready, reject) => server.once("error", reject).listen(port, host, ready));
     // Binding happens first. Only the process that got the port publishes its token.
-    await writePrivate(runtimeFile, { pid: process.pid, token });
+    // The port is recorded so stopHelper() can find this helper after port.json changes.
+    await writePrivate(runtimeFile, { pid: process.pid, token, port });
   } catch (error) {
     server.close();
     if (error.code === "EADDRINUSE") return null;

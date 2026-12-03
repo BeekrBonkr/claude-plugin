@@ -12,6 +12,7 @@
 //   maintenance   ./maintenance.mjs          clean-up every few seconds and idle shutdown
 import { Device } from "../device/device.mjs";
 import { listen } from "../shared/helper-connection.mjs";
+import { helperAddress } from "../shared/helper-port.mjs";
 import { Sessions } from "../sessions/sessions.mjs";
 import { createCommands } from "./commands.mjs";
 import { createKeys } from "./keys.mjs";
@@ -50,9 +51,13 @@ export async function runHelper() {
     onKey: keys.handle,
   });
   await device.load();
+  // Read once: this helper keeps its port until it stops, even if port.json changes.
+  const address = await helperAddress();
 
   // What /worklouder:status and the setup page show.
   const status = () => ({
+    port: address.port,
+    portSource: address.source,
     input: device.state,
     devices: device.publicDevices,
     selectedDevice: device.selected?.id ?? null,
@@ -66,11 +71,13 @@ export async function runHelper() {
     slots: sessions.status(),
   });
 
-  const setupServer = createSetupServer({ device, status, layers, setupPage, onActivity });
-  const handleCommand = createCommands({
-    sessions, device, lights, layers, setupServer, status, onActivity, isStopped,
+  const setupServer = createSetupServer({
+    device, status, layers, setupPage, onActivity, origin: address.origin,
   });
-  const server = await listen(handleCommand, setupServer.handle);
+  const handleCommand = createCommands({
+    sessions, device, lights, layers, setupServer, status, onActivity, isStopped, stop,
+  });
+  const server = await listen(address, handleCommand, setupServer.handle);
   // Another helper already holds the port.
   if (!server) return;
 

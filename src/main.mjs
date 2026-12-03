@@ -1,7 +1,8 @@
 // Entry point for every Work Louder process. scripts/worklouder runs it with a mode:
 //   hook     one Claude Code hook event, then exit                 ./hook/hook.mjs
 //   serve    the long-running background helper                    ./helper/helper.mjs
-//   other    a command: setup, onboard, status, device, add-layer  ./cli/commands.mjs
+//   other    a command: setup, onboard, status, device, add-layer,
+//            port                                                   ./cli/commands.mjs
 // Each mode is loaded only when used, so a hook never loads the Input client.
 
 // InputKit needs the stable global WebSocket from Node 22.4. Exit code 3 tells scripts/worklouder to

@@ -13,8 +13,15 @@ function describeLayer(added) {
   return "not confirmed";
 }
 
+// The helper's port and where it comes from. Also used by `scripts/worklouder port`.
+export function describePort(port, source) {
+  if (source === "port.json") return `${port} (set in port.json)`;
+  return `${port} (default)`;
+}
+
 export function printStatus(status) {
   console.log(`Input: ${status.input}`);
+  console.log(`Helper port: ${describePort(status.port, status.portSource)}`);
   for (const { id, deviceType } of status.devices) {
     let selected = "";
     if (id === status.selectedDevice) selected = " (selected)";
