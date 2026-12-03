@@ -127,6 +127,8 @@ Run `/worklouder:status` first. It shows the Input connection, the selected devi
 
 ## Develop
 
+[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) explains the processes, the source layout, where state lives, and the outside assumptions that can break. [docs/MANUAL-TESTING.md](docs/MANUAL-TESTING.md) is the checklist for testing with a real device.
+
 Run `npm ci --ignore-scripts`, `npm test`, and `npm run validate`. For development from source, use Node 22.4 or later on PATH or set `WORKLOUDER_NODE_PATH` to its executable.
 
 To move to a newer Node.js, change `node_version` in `scripts/node-runtime` and replace both hashes with the `darwin-arm64.tar.xz` and `darwin-x64.tar.xz` entries from that release's `SHASUMS256.txt`. The next run downloads the new version and removes the old one.
