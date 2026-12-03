@@ -6,6 +6,7 @@ function describePlace(slot) {
   if (slot.app === "desktop" && slot.stopped) return "Claude Desktop (stopped)";
   if (slot.app === "desktop") return "Claude Desktop";
   if (!slot.app) return `${slot.tty} (lights only)`;
+  if (slot.app === "window") return `${slot.tty} (window only)`;
   return slot.tty;
 }
 

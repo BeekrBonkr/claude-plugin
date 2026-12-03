@@ -3,9 +3,11 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { EVENT_STATES } from "./events.mjs";
+import { readLinuxOwner } from "./linux-processes.mjs";
 
 const run = promisify(execFile);
-export const TTY = /^ttys[0-9]+$/;
+// macOS names pseudo-terminals ttys007, Linux names them pts/7.
+export const TTY = /^(?:ttys[0-9]+|pts\/[0-9]+)$/;
 export const SESSION_ID = /^[\w-]{1,128}$/;
 // Claude Desktop names each Code session local_<uuid> and passes it to hooks as CLAUDE_CODE_HOST_SESSION_ID.
 const DESKTOP_ID = /^local_[A-Za-z0-9-]{1,64}$/;
@@ -15,6 +17,8 @@ const TERMINALS = new Map([
   ["ghostty", "ghostty"],
 ]);
 export const APPS = { terminal: "Terminal", iterm2: "iTerm2", ghostty: "Ghostty", desktop: "Claude Desktop" };
+// Linux: the session's terminal window can be raised, but not a tab inside it (sessions/windows.mjs).
+export const WINDOW = "window";
 
 // Parses `ps -o tty=,lstart=`. Claude Desktop runs each session's process without a TTY, so tty is null then.
 export function parseOwner(pid, stdout) {
@@ -26,8 +30,10 @@ export function parseOwner(pid, stdout) {
 }
 
 // The process that owns a session: its pid, TTY and start time. The start time tells a reused pid apart.
-export async function readOwner(pid) {
+// Linux reads /proc instead of running ps.
+export async function readOwner(pid, platform = process.platform) {
   if (!Number.isSafeInteger(pid) || pid < 2) return null;
+  if (platform === "linux") return readLinuxOwner(pid);
   try {
     const { stdout } = await run("/bin/ps", ["-p", String(pid), "-o", "tty=,lstart="], {
       env: { ...process.env, LC_ALL: "C" },
@@ -63,8 +69,13 @@ export function isDesktopId(value) {
 }
 
 // Inside tmux or screen the TTY belongs to the multiplexer, not to a tab, so the session shows lights only.
-function terminalApp(env) {
+// On Linux a session's terminal window is raised when the desktop allows it (host.windows).
+function terminalApp(env, host) {
   if (env.TMUX || env.STY) return null;
+  if (host.platform === "linux") {
+    if (host.windows) return WINDOW;
+    return null;
+  }
   return TERMINALS.get(env.TERM_PROGRAM) ?? null;
 }
 
@@ -79,8 +90,9 @@ function isIgnored(raw, env) {
 
 // Turns a hook's stdin JSON into the event the helper receives, or null when the event isn't tracked.
 //   { id, event, at, owner, cwd, app, desktopId? }
-// app is "terminal", "iterm2", "ghostty", "desktop", or null for a session that shows lights only.
-export function hookEvent(raw, owner, env = process.env, at = Date.now()) {
+// app is "terminal", "iterm2", "ghostty", "desktop", "window" (Linux), or null for a session that
+// shows lights only. host.windows says whether the session's desktop can raise windows (Linux only).
+export function hookEvent(raw, owner, env = process.env, at = Date.now(), host = { platform: process.platform, windows: false }) {
   if (!owner || isIgnored(raw, env)) return null;
   const { session_id: id, hook_event_name: event } = raw ?? {};
   if (typeof id !== "string" || !SESSION_ID.test(id)) return null;
@@ -96,5 +108,5 @@ export function hookEvent(raw, owner, env = process.env, at = Date.now()) {
   }
   // A process without a TTY outside Claude Desktop, such as claude -p in a script, has no tab to show.
   if (!owner.tty && event !== "SessionEnd") return null;
-  return { id, event, at, owner, cwd, app: terminalApp(env) };
+  return { id, event, at, owner, cwd, app: terminalApp(env, host) };
 }
