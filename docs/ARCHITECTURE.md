@@ -104,6 +104,7 @@ src/
     open-session.mjs        bring a session forward or open a new one, in any app
     terminals.mjs           AppleScript for Terminal, iTerm2 and Ghostty
     linux-terminals.mjs     Linux: select a tab and open New Chat in kitty, WezTerm, Konsole and Ghostty
+    tmux.mjs                tmux (Linux for now): select a pane, move a client to it, New Chat in a new window
     windows.mjs             Linux: raise a session's terminal window on GNOME, KDE, Hyprland, Sway or X11
     linux-processes.mjs     Linux: a process's TTY, start time and parents, from /proc
     desktop.mjs             claude:// links and Claude Desktop's session files
@@ -203,6 +204,7 @@ Each of these is outside the plugin's control. If one changes, this is what happ
 | Linux: `/proc/<pid>/stat` field layout, and pseudo-terminals on device majors 136–143 | `sessions/linux-processes.mjs` | No session is recognised; keys stay dark. |
 | Linux: the terminal's window belongs to a process above the session (not a separate server process) | `sessions/windows.mjs` | The key reports that the window could not be found. |
 | Linux: kitty remote control, `wezterm cli`, Konsole's D-Bus API and Ghostty's GTK actions (`present-surface`, `new-tab`), and the variables each sets in the shell | `sessions/linux-terminals.mjs` | That terminal falls back to raising its window, or the key reports the terminal's error. |
+| tmux `list-clients` and `display-message` formats, and the `TMUX`/`TMUX_PANE` variables | `sessions/tmux.mjs` | tmux sessions show lights only, or the key reports tmux's error. |
 | Linux: the Window Calls extension's `List` and `Activate` methods | `sessions/windows.mjs` | GNOME Wayland sessions show lights only, or report that the extension needs an update. |
 | Terminal, iTerm2 and Ghostty AppleScript dictionaries expose each tab's TTY | `sessions/terminals.mjs` | Agent Keys can't bring tabs forward; the error names the app. Ghostty needs 1.4 or later. |
 | Claude Desktop sets `CLAUDE_CODE_ENTRYPOINT=claude-desktop` and `CLAUDE_CODE_HOST_SESSION_ID=local_…` for hooks | `sessions/identify.mjs` | Desktop sessions are ignored (no TTY), so they get no keys. |

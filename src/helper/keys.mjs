@@ -19,6 +19,7 @@ function isClaudeKey(identifier) {
 function describeSelection(session) {
   if (session.app === "desktop") return "Selected a session in Claude Desktop.";
   if (session.app === WINDOW) return `Raised the terminal window for ${session.owner.tty}.`;
+  if (session.app === "tmux") return `Selected ${session.owner.tty} in tmux.`;
   if (isLinuxTerminal(session.app)) return `Selected ${session.owner.tty} in ${linuxTerminalName(session.app)}.`;
   return `Selected ${session.owner.tty} in ${APPS[session.app]}.`;
 }

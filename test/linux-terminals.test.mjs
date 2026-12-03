@@ -52,7 +52,7 @@ test("Linux sessions record their terminal and where in it they run", () => {
   assert.equal(session({ PTYXIS_VERSION: "50.1" }).app, null);
   assert.equal(hookEvent(raw, owner, { PTYXIS_VERSION: "50.1" }, 100, { platform: "linux", windows: true }).app, "window");
   // Inside tmux or screen the terminal's variables describe where tmux started, so they're ignored.
-  assert.equal(session({ ...kitty, TMUX: "/tmp/tmux-1000/default,1,0", TMUX_PANE: "%1" }).app, null);
+  assert.equal(session({ ...kitty, TMUX: "/tmp/tmux-1000/default,1,0", TMUX_PANE: "%1" }).app, "tmux");
   assert.equal(session({ ...kitty, STY: "1.screen" }).app, null);
   // These drivers are Linux only: on macOS the session keeps its macOS terminal, or shows lights only.
   const mac = hookEvent(raw, { ...owner, tty: "ttys007" }, { ...ghostty, ...kitty }, 100, { platform: "darwin", windows: false });

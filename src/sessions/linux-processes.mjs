@@ -41,6 +41,20 @@ export async function readLinuxOwner(pid) {
   }
 }
 
+// The environment a process was started with, or null when it can't be read. A tmux client's
+// environment names the terminal it runs in.
+export async function readEnvironment(pid) {
+  try {
+    const entries = (await readFile(`/proc/${pid}/environ`, "utf8")).split("\0").filter(Boolean);
+    return Object.fromEntries(entries.map((entry) => {
+      const split = entry.indexOf("=");
+      return [entry.slice(0, split), entry.slice(split + 1)];
+    }));
+  } catch {
+    return null;
+  }
+}
+
 // The processes above a session that have no terminal of their own, nearest first. One of them is
 // usually the terminal emulator, and its pid is how the desktop finds the terminal's window.
 export async function windowOwners(pid) {

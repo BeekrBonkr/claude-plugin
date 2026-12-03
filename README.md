@@ -119,7 +119,7 @@ Also on Linux:
 - **Setup** opens in your default browser with `xdg-open`.
 - **Data folder** is `$XDG_DATA_HOME/work-louder/claude-code`, normally `~/.local/share/work-louder/claude-code`.
 - **Node.js** is the `linux-x64` or `linux-arm64` build from nodejs.org, checked with `sha256sum`.
-- **tmux and GNU screen** sessions show lights only, as on macOS.
+- **tmux** sessions select their pane; see [tmux on Linux](#tmux-on-linux). **GNU screen** sessions show lights only, as on macOS.
 - **Claude Desktop** isn't covered on Linux.
 
 ### Linux terminals
@@ -139,6 +139,16 @@ Limits:
 
 - **A terminal started from another terminal's shell** inherits that terminal's variables. If the outer terminal is one of these, its variables can win and the key selects the wrong terminal. Start terminals from the desktop instead.
 - **GNOME Terminal, Ptyxis and other VTE terminals** tell the shell nothing that identifies its tab, so they stay at the window-only level.
+
+### tmux on Linux
+
+Sessions inside tmux take Agent Keys like any other. Pressing a key selects the session's tmux window and pane. If no tmux client is showing that tmux session, the most recently active client is switched to it. The plugin then finds the terminal that client runs in: in kitty, WezTerm, Konsole or Ghostty it selects the client's tab, and in any terminal it raises the window, as described above. New Chat opens a new tmux window next to the session's, in its folder, running `claude`.
+
+| What it needs | Tested | Limits |
+| --- | --- | --- |
+| Nothing beyond `tmux` itself. | Not yet with the real app. | Several clients on one tmux session: the most recently active one is brought forward. A session with no client attached reports "No terminal is attached to that tmux session." The tmux server must be reachable at the socket in the session's `TMUX` variable. |
+
+On macOS, tmux sessions still show lights only.
 
 ## Examples
 
