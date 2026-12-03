@@ -1,14 +1,33 @@
+// The connection to the Work Louder Input app: pairing, choosing the device, Agent Key lights,
+// adding layers, and the key presses Input reports.
 import { randomUUID } from "node:crypto";
-import { join } from "node:path";
 import { InputClient } from "@worklouder/input-kit";
-import { directory, readPrivate, writePrivate } from "./local.mjs";
+import { settingsFile } from "../shared/locations.mjs";
+import { readPrivate, writePrivate } from "../shared/private-files.mjs";
 
-const stateFile = join(directory, "settings.json");
 const COLORS = { idle: 0xffffff, working: 0x2864ff, waiting: 0xffb020, complete: 0x26cc62, error: 0xff3030 };
 const SUPPORTED = new Set(["codex_micro", "creator_micro_v2", "creator_micro_v2_base", "creator_micro_v2_pro"]);
+// Input's error when the active layer has no claude.agent.* keys, so their lights can't be set.
+const MISSING_KEYS_ERROR = -32009;
+const REVOKED_ERROR = -32001;
+const RECONNECT_DELAYS = [1000, 2000, 5000, 10000, 30000];
 const MISSING_KEYS = "Input could not find the Claude Code Agent Keys. Add the Claude-CLI or Claude-Desktop layer in setup.";
 // Setup installs a separate layer for the Claude Code CLI and for Claude Desktop.
 export const LAYER_KINDS = ["cli", "desktop"];
+
+function sameTarget(a, b) {
+  if (!a || !b) return false;
+  if (a.instance !== b.instance || a.revision !== b.revision) return false;
+  return a.deviceId === b.deviceId && a.profileIndex === b.profileIndex;
+}
+
+// The light for one Agent Key: the session state's colour, and a pulse for the selected session.
+function keyLight(slot, selectedId) {
+  if (!slot) return { color: 0, brightness: 0, effect: 1 };
+  let effect = 1;
+  if (slot.id === selectedId) effect = 6;
+  return { color: COLORS[slot.state] ?? 0, brightness: 0.8, effect };
+}
 
 export class Device {
   settings = {};
@@ -28,24 +47,26 @@ export class Device {
   }
 
   async load() {
-    this.settings = (await readPrivate(stateFile)) || {};
+    this.settings = (await readPrivate(settingsFile)) || {};
     if (this.settings.revoked) this.state = "revoked";
   }
 
   save(changes) {
     const write = (this.saving ?? Promise.resolve()).then(async () => {
       const next = { ...this.settings, ...changes };
-      await writePrivate(stateFile, next);
+      await writePrivate(settingsFile, next);
       this.settings = next;
     });
     this.saving = write.catch(() => {});
     return write;
   }
 
+  // The device chosen in setup, or the only supported device when there's just one.
   get selected() {
     const serial = this.settings.serial;
     if (serial) return this.devices.find(({ id }) => this.info.get(id)?.serialNumber === serial) ?? null;
-    return this.devices.length === 1 ? this.devices[0] : null;
+    if (this.devices.length === 1) return this.devices[0];
+    return null;
   }
 
   get publicDevices() {
@@ -56,9 +77,10 @@ export class Device {
     }));
   }
 
+  // The setup page asks Input for permission by itself only the very first time.
   get canAutoPair() {
-    return !this.settings.credentials && !this.settings.revoked
-      && this.settings.inputAuthorizationAttempted !== true;
+    if (this.settings.credentials || this.settings.revoked) return false;
+    return this.settings.inputAuthorizationAttempted !== true;
   }
 
   // Setup opens on its own once for each layer type, so a CLI user is offered the desktop layer
@@ -80,6 +102,8 @@ export class Device {
     return { cli: layers.cli === true, desktop: layers.desktop === true };
   }
 
+  // Where Add Layer would write: the selected device's active profile. The revision and instance
+  // make a target stale once the device, its profile or the helper changes.
   get layerTarget() {
     const deviceId = this.selected?.id;
     const profileIndex = this.info.get(deviceId)?.deviceStatus?.selectedProfileIndex;
@@ -93,10 +117,11 @@ export class Device {
     this.onChange();
   }
 
+  // Reconnects with saved credentials, if there are any and no connection is open or opening.
   connect() {
-    if (this.settings.credentials && this.state !== "connected" && !this.connecting && !this.stopped) {
-      this.open(false).catch(() => {});
-    }
+    if (!this.settings.credentials || this.stopped) return;
+    if (this.state === "connected" || this.connecting) return;
+    this.open(false).catch(() => {});
   }
 
   async pair(automatic = false) {
@@ -142,7 +167,9 @@ export class Device {
       this.resetLighting();
     });
     input.on("keyTriggered", (event) => {
-      if (this.input === input && this.state === "connected" && this.selected?.id === event.deviceId) this.onKey(event);
+      if (this.input !== input || this.state !== "connected") return;
+      // Only keys on the device the plugin uses.
+      if (this.selected?.id === event.deviceId) this.onKey(event);
     });
 
     try {
@@ -162,7 +189,7 @@ export class Device {
       if (refreshRevision === this.refreshRevision) await this.replaceDevices(input, devices);
     } catch (error) {
       await input.close().catch(() => {});
-      if (!pairing && error.code === -32001) {
+      if (!pairing && error.code === REVOKED_ERROR) {
         await this.save({ credentials: undefined, revoked: true });
         this.error = "Input authorization was revoked. Run /worklouder:setup to pair again.";
       } else {
@@ -173,19 +200,25 @@ export class Device {
     }
   }
 
+  get disconnectedState() {
+    if (this.settings.credentials) return "disconnected";
+    if (this.settings.revoked) return "revoked";
+    return "unpaired";
+  }
+
+  // Clears the device list and retries with growing delays while credentials are saved.
   disconnected() {
-    this.state = this.settings.credentials ? "disconnected" : (this.settings.revoked ? "revoked" : "unpaired");
+    this.state = this.disconnectedState;
     this.devices = [];
     this.info.clear();
     this.resetLighting();
     if (this.stopped || !this.settings.credentials || this.reconnectTimer) return;
-    const delays = [1000, 2000, 5000, 10000, 30000];
-    const step = Math.min(this.backoff ?? 0, delays.length - 1);
+    const step = Math.min(this.backoff ?? 0, RECONNECT_DELAYS.length - 1);
     this.backoff = step + 1;
     this.reconnectTimer = setTimeout(() => {
       this.reconnectTimer = null;
       this.connect();
-    }, delays[step]);
+    }, RECONNECT_DELAYS[step]);
   }
 
   async replaceDevices(input, devices) {
@@ -198,8 +231,9 @@ export class Device {
     for (const { id } of this.devices) {
       const previous = this.info.get(id);
       let info;
-      try { info = await input.getDeviceInfo(id); }
-      catch (error) {
+      try {
+        info = await input.getDeviceInfo(id);
+      } catch (error) {
         if (this.input === input && refresh === this.refreshRevision) this.error = error.message;
         continue;
       }
@@ -221,8 +255,8 @@ export class Device {
   async addLayer(expected, definition, kind) {
     if (!LAYER_KINDS.includes(kind)) throw new Error("Unknown Claude Code layer.");
     const target = this.layerTarget;
-    if (!target || target.instance !== expected?.instance || target.revision !== expected.revision || target.deviceId !== expected.deviceId
-      || target.profileIndex !== expected.profileIndex) throw new Error("The device or profile changed. Run add-layer again.");
+    // The page or command confirmed one device and profile; refuse if anything changed since.
+    if (!sameTarget(target, expected)) throw new Error("The device or profile changed. Run add-layer again.");
     if (this.writing) throw new Error("A layer installation is already in progress.");
     if (this.error === MISSING_KEYS) this.error = null;
     this.writing = true;
@@ -247,10 +281,7 @@ export class Device {
     if (this.state !== "connected" || !deviceId || this.writing) return;
     for (let index = 0; index < slots.length; index++) {
       if (this.revision !== revision || this.state !== "connected" || this.writing) return;
-      const slot = slots[index];
-      const color = COLORS[slot?.state] ?? 0;
-      const brightness = slot ? 0.8 : 0;
-      const effect = slot && slot.id === selectedId ? 6 : 1;
+      const { color, brightness, effect } = keyLight(slots[index], selectedId);
       const signature = `${color}:${brightness}:${effect}`;
       if (this.applied.get(index) === signature) continue;
       try {
@@ -262,9 +293,16 @@ export class Device {
           if (this.error === MISSING_KEYS) this.error = null;
         }
       } catch (error) {
-        if (this.revision === revision) this.error = error.code === -32009 ? MISSING_KEYS : error.message;
-        if (error.code === -32009 && this.revision === revision) this.applied.set(index, signature);
-        else return;
+        if (this.revision !== revision) return;
+        // Without the layer's keys there's nothing to light; the key counts as done so the
+        // remaining keys are still tried.
+        if (error.code === MISSING_KEYS_ERROR) {
+          this.error = MISSING_KEYS;
+          this.applied.set(index, signature);
+          continue;
+        }
+        this.error = error.message;
+        return;
       }
     }
   }

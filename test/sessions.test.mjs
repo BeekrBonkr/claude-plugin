@@ -2,7 +2,10 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { desktopSessionState, focusSession, hookEvent, newSession, parseOwner, Sessions } from "../src/sessions.mjs";
+import { desktopSessionState } from "../src/sessions/desktop.mjs";
+import { hookEvent, parseOwner } from "../src/sessions/identify.mjs";
+import { focusSession, newSession } from "../src/sessions/open-session.mjs";
+import { Sessions } from "../src/sessions/sessions.mjs";
 
 const owner = { pid: 100, tty: "ttys007", started: "Tue Nov 10 12:00:00 2026" };
 const env = { TERM_PROGRAM: "Apple_Terminal" };

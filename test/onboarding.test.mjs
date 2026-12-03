@@ -39,7 +39,7 @@ test("first-run setup is local, authenticated, once per layer type and installs 
     });
   });
 
-  const { callHelper } = await import(`../src/local.mjs?onboarding=${Date.now()}`);
+  const { callHelper } = await import(`../src/shared/helper-connection.mjs?onboarding=${Date.now()}`);
   let helperPid;
   t.after(async () => {
     if (helperPid) {

@@ -12,7 +12,7 @@ test("InputKit pairing, per-key lighting, layer confirmation and reconnection", 
   const server = new WebSocketServer({ host: "127.0.0.1", port: 0 });
   await once(server, "listening");
   process.env.WORKLOUDER_INPUT_PORT = String(server.address().port);
-  const { Device } = await import("../src/input.mjs");
+  const { Device } = await import("../src/device/device.mjs");
   const calls = [];
   const buttons = [];
   let peer;
