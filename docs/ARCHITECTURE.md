@@ -157,6 +157,8 @@ built on these, so check them again after a major app update.
   memory pressure end every session's process with SessionEnd while the session stays in the sidebar.
   Opening the session again shows its transcript, and its next prompt starts a new process. So a desktop
   key is kept, marked stopped, until the session itself is gone.
+- **`/clear` starts a new conversation in a new process** for the same sidebar session: a new session id with
+  the same `local_…` ID. The new conversation takes over the session's key.
 - **Archiving and deleting** are the only ways a session is really gone. Archiving keeps the session file
   and sets `isArchived` about a second after SessionEnd reaches the hook; deleting removes the file.
   SessionEnd's reason is "other" in every case, so the plugin reads the file instead

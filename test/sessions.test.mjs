@@ -170,6 +170,25 @@ test("desktop sessions take a key on their first prompt and keep it while the ap
   assert.equal(sessions.items.get("desktop-2").stoppedAt, 800);
 });
 
+test("after /clear in Claude Desktop the new conversation takes over the session's key", () => {
+  const sessions = new Sessions();
+  sessions.receive(desktopEvent("UserPromptSubmit", 100));
+  // Another desktop session keeps its own key throughout.
+  const otherEnv = { ...desktopEnv, CLAUDE_CODE_HOST_SESSION_ID: "local_other" };
+  const otherRaw = { session_id: "desktop-9", hook_event_name: "UserPromptSubmit", cwd: "/private/tmp/other" };
+  sessions.receive(hookEvent(otherRaw, { ...desktopOwner, pid: 300 }, otherEnv, 150));
+
+  // /clear ends the conversation's process and starts a new conversation in a new process.
+  sessions.receive(desktopEvent("SessionEnd", 200));
+  const cleared = { ...desktopOwner, pid: 201 };
+  assert.equal(sessions.receive(desktopEvent("SessionStart", 300, cleared, "desktop-2")), false);
+  assert.equal(sessions.receive(desktopEvent("UserPromptSubmit", 400, cleared, "desktop-2")), true);
+
+  const ids = sessions.slots().filter(Boolean).map(({ id }) => id);
+  assert.deepEqual(ids, ["desktop-9", "desktop-2"]);
+  assert.equal(sessions.selectedId, "desktop-2");
+});
+
 test("a stopped desktop session frees its key only once Claude Desktop archives or deletes it", async () => {
   const sessions = new Sessions();
   sessions.receive(desktopEvent("UserPromptSubmit", 100));

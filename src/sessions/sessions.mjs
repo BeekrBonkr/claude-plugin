@@ -62,6 +62,7 @@ export class Sessions {
       if (!mayChangeProcess(update, current)) return false;
     }
     if (!this.replaceSessionsOfSameProcess(update)) return false;
+    if (desktop && !current) this.dropEarlierConversations(update);
     if (!current && this.items.size >= MAX_SESSIONS) return false;
 
     let state = EVENT_STATES.get(update.event);
@@ -105,6 +106,14 @@ export class Sessions {
       this.remove(session.id);
     }
     return true;
+  }
+
+  // A Claude Desktop session in the sidebar can hold several conversations over time: /clear starts
+  // a new conversation, with a new session id, in a new process. Its key follows the latest one.
+  dropEarlierConversations(update) {
+    for (const session of this.items.values()) {
+      if (session.id !== update.id && session.desktopId === update.desktopId) this.remove(session.id);
+    }
   }
 
   remove(id) {
