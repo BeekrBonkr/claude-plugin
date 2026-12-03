@@ -3,6 +3,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
 import { access, chmod, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import http from "node:http";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -11,7 +12,12 @@ import { fileURLToPath } from "node:url";
 
 const launcher = fileURLToPath(new URL("../scripts/worklouder", import.meta.url));
 const version = process.versions.node;
-const arch = execFileSync("/usr/sbin/sysctl", ["-n", "hw.optional.arm64"], { encoding: "utf8" }).trim() === "1" ? "arm64" : "x64";
+// The build scripts/install-node picks on this machine.
+const linux = process.platform === "linux";
+const os = linux ? "linux" : "darwin";
+const arch = linux
+  ? ({ x86_64: "x64", aarch64: "arm64" })[execFileSync("uname", ["-m"], { encoding: "utf8" }).trim()]
+  : execFileSync("/usr/sbin/sysctl", ["-n", "hw.optional.arm64"], { encoding: "utf8" }).trim() === "1" ? "arm64" : "x64";
 const exists = (path) => access(path).then(() => true, () => false);
 
 async function waitFor(check, what) {
@@ -24,8 +30,8 @@ async function waitFor(check, what) {
 
 // A local stand-in for nodejs.org: a real .tar.xz whose bin/node runs the Node.js running this test.
 async function fixture(t, { badHash = false } = {}) {
-  const root = await mkdtemp("/private/tmp/worklouder-runtime-test-");
-  const name = `node-v${version}-darwin-${arch}`;
+  const root = await mkdtemp(join(tmpdir(), "worklouder-runtime-test-"));
+  const name = `node-v${version}-${os}-${arch}`;
   await mkdir(join(root, "package", name, "bin"), { recursive: true });
   await writeFile(join(root, "package", name, "bin", "node"), `#!/bin/sh\nexec "${process.execPath}" "$@"\n`);
   await chmod(join(root, "package", name, "bin", "node"), 0o755);
@@ -47,6 +53,8 @@ async function fixture(t, { badHash = false } = {}) {
     `node_dist=http://127.0.0.1:${server.address().port}`,
     `node_sha256_arm64=${sha}`,
     `node_sha256_x64=${sha}`,
+    `node_sha256_linux_arm64=${sha}`,
+    `node_sha256_linux_x64=${sha}`,
   ].join("\n") + "\n");
 
   const bin = join(root, "bin");
@@ -55,6 +63,8 @@ async function fixture(t, { badHash = false } = {}) {
   const env = {
     PATH: `${bin}:/usr/bin:/bin:/usr/sbin:/sbin`, HOME: root, WORKLOUDER_STATE_DIR: state,
     WORKLOUDER_NODE_RUNTIME: join(root, "node-runtime"), WORKLOUDER_NO_OPEN: "1", WORKLOUDER_INPUT_PORT: "1",
+    // Only the test's own bin/node counts as Node.js on PATH. Linux often has one in /usr/bin.
+    WORKLOUDER_NODE_PATH: join(bin, "node"),
   };
   t.after(async () => {
     server.close();
@@ -93,7 +103,7 @@ test("an older Node.js on PATH falls back to a verified download that later runs
   const result = run(["help"]);
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, /^Usage: worklouder/);
-  assert.deepEqual(requests, [`/v${version}/node-v${version}-darwin-${arch}.tar.xz`]);
+  assert.deepEqual(requests, [`/v${version}/node-v${version}-${os}-${arch}.tar.xz`]);
   await waitFor(async () => !(await exists(join(state, "runtime", ".lock"))), "the download lock to clear");
   assert.deepEqual((await readdir(join(state, "runtime"))).sort(), [`v${version}`]);
 });

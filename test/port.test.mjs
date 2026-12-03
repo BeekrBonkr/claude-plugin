@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { once } from "node:events";
 import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import http from "node:http";
 import net from "node:net";
 import { join } from "node:path";
@@ -50,7 +51,7 @@ function stopProcess(pid) {
 
 before(async () => {
   // Never touch the real helper or a real Input app.
-  temporary = await mkdtemp("/private/tmp/worklouder-port-test-");
+  temporary = await mkdtemp(join(tmpdir(), "worklouder-port-test-"));
   process.env.WORKLOUDER_STATE_DIR = temporary;
   deadInputPort = await freePort();
   process.env.WORKLOUDER_INPUT_PORT = String(deadInputPort);

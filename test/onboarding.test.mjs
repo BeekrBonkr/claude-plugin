@@ -1,13 +1,14 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { WebSocketServer } from "ws";
 
 test("first-run setup is local, authenticated, once per layer type and installs the matching layer", async (t) => {
-  const temporary = await mkdtemp("/private/tmp/worklouder-onboarding-test-");
+  const temporary = await mkdtemp(join(tmpdir(), "worklouder-onboarding-test-"));
   process.env.WORKLOUDER_STATE_DIR = temporary;
   const input = new WebSocketServer({ host: "127.0.0.1", port: 0 });
   await once(input, "listening");

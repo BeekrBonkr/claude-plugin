@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { desktopSessionState } from "../src/sessions/desktop.mjs";
 import { hookEvent, parseOwner } from "../src/sessions/identify.mjs";
@@ -9,9 +10,11 @@ import { Sessions } from "../src/sessions/sessions.mjs";
 
 const owner = { pid: 100, tty: "ttys007", started: "Tue Nov 10 12:00:00 2026" };
 const env = { TERM_PROGRAM: "Apple_Terminal" };
+// These tests describe macOS. Passing the platform lets them run on Linux too.
+const mac = { platform: "darwin", windows: false };
 const event = (name, id = "session-1", processOwner = owner, at = 100) => hookEvent(
   { session_id: id, hook_event_name: name, cwd: "/private/tmp/project", prompt: "secret", tool_input: { content: "private" } },
-  processOwner, env, at,
+  processOwner, env, at, mac,
 );
 
 test("Claude hooks preserve session identity and strip prompt and tool data", () => {
@@ -19,7 +22,7 @@ test("Claude hooks preserve session identity and strip prompt and tool data", ()
   assert.deepEqual(Object.keys(submitted), ["id", "event", "at", "owner", "cwd", "app"]);
   assert.equal(submitted.app, "terminal");
   const raw = { session_id: "session-1", hook_event_name: "SessionStart" };
-  assert.equal(hookEvent(raw, owner, { ...env, TMUX: "active" }).app, null);
+  assert.equal(hookEvent(raw, owner, { ...env, TMUX: "active" }, undefined, mac).app, null);
   assert.equal(hookEvent(raw, owner, { ...env, CLAUDE_CODE_REMOTE: "true" }), null);
   assert.equal(hookEvent({ ...raw, agent_id: "subagent" }, owner, env), null);
   assert.equal(hookEvent(raw, owner, { ...env, CLAUDE_JOB_DIR: "/private/tmp/jobs/session-1" }), null);
@@ -56,7 +59,7 @@ test("navigation passes the exact verified TTY to AppleScript and refuses a reus
 
 test("sessions record which supported terminal they run in", () => {
   const raw = { session_id: "session-1", hook_event_name: "SessionStart" };
-  const terminal = (environment) => hookEvent(raw, owner, environment).app;
+  const terminal = (environment) => hookEvent(raw, owner, environment, undefined, mac).app;
   assert.equal(terminal({ TERM_PROGRAM: "iTerm.app" }), "iterm2");
   assert.equal(terminal({ TERM_PROGRAM: "ghostty" }), "ghostty");
   assert.equal(terminal({ TERM_PROGRAM: "ghostty", STY: "screen" }), null);
@@ -221,7 +224,7 @@ test("a stopped desktop session frees its key only once Claude Desktop archives 
 });
 
 test("Claude Desktop session files report active, archived and deleted sessions", async (t) => {
-  const base = await mkdtemp("/private/tmp/worklouder-desktop-test-");
+  const base = await mkdtemp(join(tmpdir(), "worklouder-desktop-test-"));
   t.after(() => rm(base, { recursive: true, force: true }));
   const folder = join(base, "account", "organization");
   await mkdir(folder, { recursive: true });
