@@ -1,7 +1,9 @@
 // Commands typed by the user or run by a skill: scripts/worklouder <command>. Each one asks the
 // helper to do the work and prints the result.
 import { createInterface } from "node:readline/promises";
-import { callHelper, stopHelper } from "../shared/helper-connection.mjs";
+import {
+  callHelper, canListen, portTakenError, runningHelper, stopHelper,
+} from "../shared/helper-connection.mjs";
 import { helperAddress, parsePort, resetPort, savePort } from "../shared/helper-port.mjs";
 import { defaultPort } from "../shared/locations.mjs";
 import { openSetup } from "./open-setup.mjs";
@@ -36,30 +38,46 @@ async function addLayer() {
   console.log("Layer added. Select Claude-CLI on the device to use it.");
 }
 
-// The running helper still holds the old port. Once it stops, the next hook or command starts one
-// on the new port.
-async function stopOldHelper() {
-  const stopped = await stopHelper();
-  if (stopped) console.log("Stopped the running helper. It starts again on the new port with the next Claude Code event.");
+// /worklouder:port with no argument: the chosen port, and the running helper's port when it differs.
+async function showPort() {
+  const { port, source } = await helperAddress();
+  console.log(`Helper port: ${describePort(port, source)}`);
+  const helper = await runningHelper();
+  if (helper && helper.port !== port) {
+    console.log(`The running helper still uses port ${helper.port}. It moves with the next Claude Code event.`);
+  }
 }
 
-// /worklouder:port: shows the port with no argument, saves a number, or goes back to the default.
-async function choosePort(argument) {
-  if (argument === undefined) {
-    const { port, source } = await helperAddress();
-    console.log(`Helper port: ${describePort(port, source)}`);
-    return;
-  }
+async function saveChoice(argument, port) {
   if (argument === "default") {
     await resetPort();
-    console.log(`Helper port: ${describePort(defaultPort, "default")}`);
-    await stopOldHelper();
-    return;
+    return describePort(port, "default");
   }
-  const port = parsePort(argument);
   await savePort(port);
-  console.log(`Helper port: ${describePort(port, "port.json")}`);
-  await stopOldHelper();
+  return describePort(port, "port.json");
+}
+
+// /worklouder:port <number> or default. The running helper is stopped before port.json changes, so a
+// failed stop leaves the setting as it was, and the stop reaches the exact helper found first.
+async function choosePort(argument) {
+  let port = defaultPort;
+  if (argument !== "default") port = parsePort(argument);
+  const helper = await runningHelper();
+  const alreadyThere = helper?.port === port;
+  if (!alreadyThere && !await canListen(port)) throw portTakenError(port);
+  let stopped = false;
+  if (helper && !alreadyThere) {
+    await stopHelper(helper);
+    stopped = true;
+  }
+  console.log(`Helper port: ${await saveChoice(argument, port)}`);
+  // A hook from another session may have started a helper on the old port before the save.
+  const late = await runningHelper();
+  if (late && late.port !== port) {
+    await stopHelper(late);
+    stopped = true;
+  }
+  if (stopped) console.log("Stopped the running helper. It starts again on the new port with the next Claude Code event.");
 }
 
 export async function runCommand(name, argument) {
@@ -85,7 +103,8 @@ export async function runCommand(name, argument) {
       return;
     // /worklouder:port
     case "port":
-      await choosePort(argument);
+      if (argument === undefined) await showPort();
+      else await choosePort(argument);
       return;
     default:
       console.log("Usage: worklouder setup | status | device <id> | add-layer | port [<number> | default]");

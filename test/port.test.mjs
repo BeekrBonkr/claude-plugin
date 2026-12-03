@@ -180,13 +180,13 @@ test("stopHelper leaves alone a process that does not answer as our helper", asy
   });
 
   await writeFile(runtimeFile, JSON.stringify({ pid: 4242, token: "a".repeat(64), port }), { mode: 0o600 });
-  assert.equal(await local.stopHelper(), false);
+  assert.equal(await local.runningHelper(), null);
   assert.deepEqual(commands, ["ping"]);
 });
 
-test("stopHelper stops a helper from before the stop command with SIGTERM", async (t) => {
-  // Stands in for an older helper: it answers ping with its pid and rejects every other command.
-  const token = "b".repeat(64);
+// Starts a stand-in helper that answers ping with its pid. `onStop` is the JavaScript run for any
+// other command, with `res` in scope. Returns the child process and its port.
+async function startFakeHelper(t, token, onStop) {
   const script = `
     const http = require("node:http");
     const server = http.createServer((req, res) => {
@@ -196,25 +196,79 @@ test("stopHelper stops a helper from before the stop command with SIGTERM", asyn
         const { command } = JSON.parse(body);
         res.setHeader("Content-Type", "application/json");
         if (command === "ping") return res.end(JSON.stringify({ pid: process.pid }));
-        res.writeHead(400).end(JSON.stringify({ error: "Unknown Work Louder command." }));
+        ${onStop}
       });
     });
-    process.on("SIGTERM", () => server.close());
+    process.on("SIGTERM", () => { server.closeAllConnections(); server.close(); });
     server.listen(0, "127.0.0.1", () => console.log(server.address().port));
   `;
   const { spawn } = await import("node:child_process");
-  const old = spawn(process.execPath, ["-e", script], { stdio: ["ignore", "pipe", "inherit"] });
-  t.after(() => stopProcess(old.pid));
-  const [line] = await once(old.stdout, "data");
+  const child = spawn(process.execPath, ["-e", script], { stdio: ["ignore", "pipe", "inherit"] });
+  t.after(() => stopProcess(child.pid));
+  const [line] = await once(child.stdout, "data");
   const port = Number(String(line).trim());
   const runtimeFile = join(temporary, "runtime.json");
   t.after(() => rm(runtimeFile, { force: true }));
-  await writeFile(runtimeFile, JSON.stringify({ pid: old.pid, token, port }), { mode: 0o600 });
+  await writeFile(runtimeFile, JSON.stringify({ pid: child.pid, token, port }), { mode: 0o600 });
+  return { child, port };
+}
 
-  const exited = once(old, "exit");
-  assert.equal(await local.stopHelper(), true);
+test("stopHelper stops a helper from before the stop command with SIGTERM", async (t) => {
+  // An older helper rejects every command but ping.
+  const { child, port } = await startFakeHelper(t, "b".repeat(64),
+    'res.writeHead(400).end(JSON.stringify({ error: "Unknown Work Louder command." }));');
+  const exited = once(child, "exit");
+  const helper = await local.runningHelper();
+  assert.deepEqual(helper, { pid: child.pid, token: "b".repeat(64), port });
+  await local.stopHelper(helper);
   await exited;
   assert.equal(await acceptsConnections(port), false);
+});
+
+test("stopHelper uses SIGTERM when the helper does not answer stop in time", async (t) => {
+  // A busy helper: it never answers stop.
+  const { child, port } = await startFakeHelper(t, "c".repeat(64), "");
+  const exited = once(child, "exit");
+  await local.stopHelper(await local.runningHelper());
+  await exited;
+  assert.equal(await acceptsConnections(port), false);
+});
+
+test("the port command refuses a port another app holds and keeps the setting", async (t) => {
+  const other = net.createServer((socket) => socket.end());
+  other.listen(0, "127.0.0.1");
+  await once(other, "listening");
+  const { port } = other.address();
+  t.after(() => new Promise((resolve) => other.close(resolve)));
+
+  const result = await worklouder("port", String(port));
+  assert.equal(result.code, 1);
+  assert.match(result.stderr, new RegExp(`Port ${port} is used by another app`));
+  assert.equal((await local.helperAddress()).source, "default");
+});
+
+test("callHelper reports a helper that is slow to start, not a taken port", async (t) => {
+  const port = await freePort();
+  t.after(async () => {
+    const helper = await local.runningHelper();
+    if (helper) await local.stopHelper(helper);
+    await local.resetPort();
+  });
+  await local.savePort(port);
+  // No helper binds its port within 20 ms.
+  await assert.rejects(local.callHelper("status", null, { startup: 20 }), /still starting/);
+  const status = await local.callHelper("status", null, { startup: 3000, timeout: 1000 });
+  assert.equal(status.port, port);
+});
+
+test("status shows the default port for a helper that does not report one", async (t) => {
+  const { printStatus } = await import("../src/cli/print-status.mjs");
+  const lines = [];
+  t.mock.method(console, "log", (line) => lines.push(line));
+  printStatus({
+    input: "connected", devices: [], slots: [], layers: {}, node: { version: "v22", path: "node" },
+  });
+  assert.equal(lines[1], `Helper port: ${local.defaultPort} (default)`);
 });
 
 test("changing the port stops the running helper and the next call uses the new port", async (t) => {
@@ -244,4 +298,44 @@ test("changing the port stops the running helper and the next call uses the new 
   pids.add(await runtimePid());
   assert.equal(status.port, second);
   assert.equal(pids.size, 2);
+});
+
+test("choosing the port the helper already uses leaves it running", async (t) => {
+  const port = await freePort();
+  t.after(async () => {
+    const helper = await local.runningHelper();
+    if (helper) await local.stopHelper(helper);
+    await local.resetPort();
+  });
+  await local.savePort(port);
+  await local.callHelper("status", null, { startup: 3000, timeout: 1000 });
+  const before = await local.runningHelper();
+
+  const result = await worklouder("port", String(port));
+  assert.equal(result.code, 0, result.stderr);
+  assert.equal(result.stdout, `Helper port: ${port} (set in port.json)\n`);
+  assert.deepEqual(await local.runningHelper(), before);
+});
+
+test("a helper stops by itself once port.json names another port", async (t) => {
+  const first = await freePort();
+  const second = await freePort();
+  t.after(async () => {
+    const helper = await local.runningHelper();
+    if (helper) await local.stopHelper(helper);
+    await local.resetPort();
+  });
+  await local.savePort(first);
+  await local.callHelper("status", null, { startup: 3000, timeout: 1000 });
+
+  // Saved behind the helper's back, as when a hook started it just before a port change.
+  await local.savePort(second);
+  const result = await worklouder("port");
+  assert.equal(result.stdout, `Helper port: ${second} (set in port.json)\n`
+    + `The running helper still uses port ${first}. It moves with the next Claude Code event.\n`);
+
+  // Maintenance checks every 5 seconds.
+  const deadline = Date.now() + 8000;
+  while (await acceptsConnections(first) && Date.now() < deadline) await delay(100);
+  assert.equal(await acceptsConnections(first), false);
 });

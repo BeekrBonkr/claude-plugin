@@ -13,7 +13,7 @@ function isSupportedNode() {
   return major === 22 && minor >= 4;
 }
 
-async function run(mode, argument) {
+async function run(mode, argument, extra) {
   if (mode === "hook") {
     const { runHook } = await import("./hook/hook.mjs");
     await runHook();
@@ -21,7 +21,8 @@ async function run(mode, argument) {
   }
   if (mode === "serve") {
     const { runHelper } = await import("./helper/helper.mjs");
-    await runHelper();
+    // callHelper passes the port it waits on and where it came from.
+    await runHelper(argument, extra);
     return;
   }
   const { runCommand } = await import("./cli/commands.mjs");
@@ -29,9 +30,9 @@ async function run(mode, argument) {
 }
 
 try {
-  const [mode, argument] = process.argv.slice(2);
+  const [mode, argument, extra] = process.argv.slice(2);
   if (!isSupportedNode()) process.exitCode = 3;
-  else await run(mode, argument);
+  else await run(mode, argument, extra);
 } catch (error) {
   console.error(error.message);
   process.exitCode = 1;

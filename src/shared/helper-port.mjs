@@ -48,7 +48,7 @@ async function readPortFile() {
   }
 }
 
-function addressFor(port, source) {
+export function addressFor(port, source) {
   return { port, source, origin: `http://${host}:${port}` };
 }
 
