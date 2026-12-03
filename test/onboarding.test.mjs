@@ -114,15 +114,17 @@ test("first-run setup is local, authenticated, once per layer type and installs 
   assert.match(desktop.url, /\/setup\/#[a-f0-9]{64}$/);
   assert.deepEqual(await callHelper("setup-url", { automatic: true, kind: "desktop" }), { url: null });
   const desktopToken = new URL(desktop.url).hash.slice(1);
-  const desktopApi = (route, body) => fetch(new URL(`api/${route}`, setupUrl), {
-    method: body ? "POST" : "GET",
-    headers: { Authorization: `Bearer ${desktopToken}`, ...(body ? { "Content-Type": "application/json", Origin: setupUrl.origin } : {}) },
-    ...(body ? { body: JSON.stringify(body) } : {}),
+  const desktopAuthorization = { Authorization: `Bearer ${desktopToken}` };
+  const desktopGet = (route) => fetch(new URL(`api/${route}`, setupUrl), { headers: desktopAuthorization });
+  const desktopPost = (route, body) => fetch(new URL(`api/${route}`, setupUrl), {
+    method: "POST",
+    headers: { ...desktopAuthorization, "Content-Type": "application/json", Origin: setupUrl.origin },
+    body: JSON.stringify(body),
   });
-  status = await (await desktopApi("status")).json();
+  status = await (await desktopGet("status")).json();
   assert.equal(status.layerKind, "desktop");
   assert.equal(status.canAutoPair, false);
-  response = await desktopApi("add-layer", { target: status.layerTarget });
+  response = await desktopPost("add-layer", { target: status.layerTarget });
   assert.equal(response.status, 200);
   status = await response.json();
   assert.deepEqual(status.layers, { cli: true, desktop: true });

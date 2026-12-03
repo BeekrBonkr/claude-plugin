@@ -29,13 +29,27 @@ async function openBrowser(url) {
 }
 
 // Setup offers the layer for wherever it was opened from: the Claude Code CLI or Claude Desktop.
-const layerKind = (env = process.env) => (isDesktop(env) ? "desktop" : "cli");
-
-async function openSetup(automatic, kind = layerKind()) {
+// Hooks, the setup skill and the onboard command all run inside the session's process tree,
+// so they see its environment.
+async function openSetup(automatic) {
+  let kind = "cli";
+  if (isDesktop()) kind = "desktop";
   const result = await callHelper("setup-url", { automatic, kind }, { timeout: 1000 });
   if (!result?.url) return false;
   await openBrowser(result.url);
   return true;
+}
+
+function describeSelection(session) {
+  if (session.app === "desktop") return "Selected a session in Claude Desktop.";
+  return `Selected ${session.owner.tty} in ${APPS[session.app]}.`;
+}
+
+// First-run setup opens on a session's first event. Claude Desktop starts spare sessions when it
+// launches, so a desktop session's first event is its first prompt, not SessionStart.
+function isFirstEvent(event) {
+  if (event.app === "desktop") return event.event === "UserPromptSubmit";
+  return event.event === "SessionStart";
 }
 
 async function hook() {
@@ -55,8 +69,7 @@ async function hook() {
     const event = hookEvent(raw, owner, process.env, at);
     if (event) {
       await callHelper("event", event, { startup: 1100, timeout: 450, start: event.event !== "SessionEnd" });
-      // Claude Desktop starts spare sessions when it launches, so its setup waits for a real prompt.
-      if (event.event === (event.app === "desktop" ? "UserPromptSubmit" : "SessionStart")) await openSetup(true);
+      if (isFirstEvent(event)) await openSetup(true);
     }
   } catch { /* A device or helper failure must never interrupt Claude Code. */ }
 }
@@ -82,6 +95,7 @@ async function serve() {
     readFile(new URL("../resources/claude-desktop-layer.json", import.meta.url), "utf8").then(JSON.parse),
     readFile(new URL("../.claude-plugin/plugin.json", import.meta.url), "utf8").then(JSON.parse),
   ]);
+  const layerDefinitions = { cli: cliLayer, desktop: desktopLayer };
 
   function refresh() {
     dirty = true;
@@ -105,6 +119,7 @@ async function serve() {
         const index = AGENT.exec(identifier);
         let session = index && slots[Number(index[1]) - 1];
         if (SESSION.test(identifier)) {
+          // Sessions without an app show lights only and can't be brought forward.
           const active = slots.filter((slot) => slot?.app);
           const current = active.findIndex(({ id }) => id === sessions.selectedId);
           const step = identifier.endsWith(".next") ? 1 : -1;
@@ -119,8 +134,7 @@ async function serve() {
             if (!session) throw new Error("No focusable Claude Code session is available.");
             await focusSession(session);
             sessions.selectedId = session.id;
-            lastAction = session.app === "desktop" ? "Selected a session in Claude Desktop."
-              : `Selected ${session.owner.tty} in ${APPS[session.app]}.`;
+            lastAction = describeSelection(session);
             refresh();
           }
         } catch (error) {
@@ -178,11 +192,14 @@ async function serve() {
     ["/setup/app.js", ["text/javascript; charset=utf-8", setupScript]],
     ["/setup/style.css", ["text/css; charset=utf-8", setupStyle]],
   ]);
-  const authenticatedSetup = (req) => {
+  // Each setup page gets its own token, which records the layer it installs.
+  // Returns that layer type ("cli" or "desktop"), or null for a missing or unknown token.
+  const setupLayerKind = (req) => {
     const authorization = req.headers.authorization;
     if (typeof authorization !== "string" || !authorization.startsWith("Bearer ")) return null;
     return setupTokens.get(authorization.slice(7))?.kind ?? null;
   };
+  const setupStatus = (kind) => ({ ...status(), layerKind: kind });
   const handleSetupRequest = async (req, res, { origin, readJson }) => {
     const url = new URL(req.url, origin);
     if (!url.pathname.startsWith("/setup")) return false;
@@ -201,15 +218,15 @@ async function serve() {
       res.end(asset[1]);
       return true;
     }
-    const kind = url.pathname.startsWith("/setup/api/") ? authenticatedSetup(req) : null;
-    if (!kind) {
+    const kind = setupLayerKind(req);
+    if (!url.pathname.startsWith("/setup/api/") || !kind) {
       json(res, 401, { error: "Reopen setup from Claude Code." });
       return true;
     }
     lastActivity = Date.now();
     if (req.method === "GET" && url.pathname === "/setup/api/status") {
       await device.markOnboardingShown(kind);
-      json(res, 200, { ...status(), layerKind: kind });
+      json(res, 200, setupStatus(kind));
       return true;
     }
     if (req.method !== "POST" || !req.headers["content-type"]?.startsWith("application/json")) {
@@ -220,13 +237,13 @@ async function serve() {
     if (url.pathname === "/setup/api/pair") await device.pair(data?.automatic === true);
     else if (url.pathname === "/setup/api/device") await device.choose(data?.id);
     else if (url.pathname === "/setup/api/add-layer") {
-      const result = await device.addLayer(data?.target, kind === "desktop" ? desktopLayer : cliLayer, kind);
+      const result = await device.addLayer(data?.target, layerDefinitions[kind], kind);
       if (result?.added !== true) throw new Error("Input did not confirm the layer change. Check Input before trying again.");
     } else {
       json(res, 404, { error: "Unknown setup request." });
       return true;
     }
-    json(res, 200, { ...status(), layerKind: kind });
+    json(res, 200, setupStatus(kind));
     return true;
   };
   const server = await listen(async (command, data) => {
@@ -240,10 +257,11 @@ async function serve() {
       case "device": await device.choose(data?.id); return status();
       case "add-layer": {
         // The add-layer command runs in a terminal, so it installs the CLI layer.
-        return device.addLayer(data, cliLayer, "cli");
+        return device.addLayer(data, layerDefinitions.cli, "cli");
       }
       case "setup-url": {
-        const kind = data?.kind === "desktop" ? "desktop" : "cli";
+        let kind = "cli";
+        if (data?.kind === "desktop") kind = "desktop";
         if (data?.automatic && !device.claimOnboarding(kind)) return { url: null };
         const token = randomBytes(32).toString("hex");
         setupTokens.set(token, { created: Date.now(), kind });
@@ -264,19 +282,35 @@ async function serve() {
   }
 
   let checkingArchive = false;
+  async function releaseArchivedSessions() {
+    if (checkingArchive) return;
+    checkingArchive = true;
+    try {
+      if (await sessions.releaseArchived()) refresh();
+    } catch {
+      // Claude Desktop's session files can be unreadable for a moment; the next check tries again.
+    } finally {
+      checkingArchive = false;
+    }
+  }
+
   const maintenance = setInterval(() => {
     if (sessions.prune()) refresh();
-    if (!checkingArchive) {
-      checkingArchive = true;
-      sessions.releaseArchived().then((changed) => { if (changed) refresh(); }, () => {})
-        .finally(() => { checkingArchive = false; });
-    }
+    void releaseArchivedSessions();
     if (!sessions.items.size && !device.writing && !device.connecting && !rendering
       && Date.now() - lastActivity > 90000) void stop();
   }, 5000);
   process.on("SIGTERM", () => { void stop(); });
   process.on("SIGINT", () => { void stop(); });
   device.connect();
+}
+
+// Where an Agent Key's session runs, for the status output.
+function describePlace(slot) {
+  if (slot.app === "desktop" && slot.stopped) return "Claude Desktop (stopped)";
+  if (slot.app === "desktop") return "Claude Desktop";
+  if (!slot.app) return `${slot.tty} (lights only)`;
+  return slot.tty;
 }
 
 function printStatus(status) {
@@ -287,10 +321,7 @@ function printStatus(status) {
   if (status.slots.some(Boolean)) {
     console.log("Agent Keys");
     status.slots.forEach((slot, index) => {
-      if (!slot) return;
-      const place = slot.app === "desktop" ? `Claude Desktop${slot.stopped ? " (stopped)" : ""}`
-        : `${slot.tty ?? ""}${slot.app ? "" : " (lights only)"}`;
-      console.log(`  ${index + 1}  ${slot.name}  ${slot.state}  ${place}`);
+      if (slot) console.log(`  ${index + 1}  ${slot.name}  ${slot.state}  ${describePlace(slot)}`);
     });
   }
   if (status.lastAction) console.log(status.lastAction);

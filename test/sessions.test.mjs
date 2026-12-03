@@ -92,11 +92,24 @@ test("terminal script failures name the app that needs attention", async () => {
     (error) => error.message === "Could not open a new Claude Code session in Ghostty." && error.cause.stderr === "boom");
 });
 
+const desktopId = "local_99c57292-aaaa";
 const desktopOwner = { pid: 200, tty: null, started: "Wed Dec 2 14:04:36 2026" };
-const desktopEnv = { CLAUDE_CODE_ENTRYPOINT: "claude-desktop", CLAUDE_CODE_HOST_SESSION_ID: "local_99c57292-aaaa" };
-const desktopEvent = (name, at, processOwner = desktopOwner, id = "desktop-1") => hookEvent(
-  { session_id: id, hook_event_name: name, cwd: "/private/tmp/project" }, processOwner, desktopEnv, at,
-);
+const desktopEnv = { CLAUDE_CODE_ENTRYPOINT: "claude-desktop", CLAUDE_CODE_HOST_SESSION_ID: desktopId };
+
+function desktopEvent(name, at, processOwner = desktopOwner, id = "desktop-1") {
+  const raw = { session_id: id, hook_event_name: name, cwd: "/private/tmp/project" };
+  return hookEvent(raw, processOwner, desktopEnv, at);
+}
+
+// A stand-in for desktopSessionState that always answers `state` and records which sessions it read.
+function fakeSessionFiles(state) {
+  const read = [];
+  const readState = async (id) => {
+    read.push(id);
+    return state;
+  };
+  return { read, readState };
+}
 
 test("ps output without a TTY still identifies the process", () => {
   assert.deepEqual(parseOwner(200, "??       Wed Dec  2 14:04:36 2026\n"), desktopOwner);
@@ -108,58 +121,81 @@ test("Claude Desktop sessions are recognised from the hook environment", () => {
   const raw = { session_id: "desktop-1", hook_event_name: "UserPromptSubmit", cwd: "/private/tmp/project" };
   const update = hookEvent(raw, desktopOwner, desktopEnv, 100);
   assert.equal(update.app, "desktop");
-  assert.equal(update.desktopId, "local_99c57292-aaaa");
-  assert.equal(hookEvent(raw, desktopOwner, { ...desktopEnv, CLAUDE_CODE_HOST_SESSION_ID: "../other" }), null);
-  assert.equal(hookEvent(raw, desktopOwner, { ...desktopEnv, CLAUDE_CODE_REMOTE: "true" }), null);
+  assert.equal(update.desktopId, desktopId);
+
+  const badId = { ...desktopEnv, CLAUDE_CODE_HOST_SESSION_ID: "../other" };
+  assert.equal(hookEvent(raw, desktopOwner, badId), null);
+  const cloud = { ...desktopEnv, CLAUDE_CODE_REMOTE: "true" };
+  assert.equal(hookEvent(raw, desktopOwner, cloud), null);
+
   // A process without a TTY outside Claude Desktop is ignored, except to end a session it owned.
   assert.equal(hookEvent(raw, desktopOwner, { TERM_PROGRAM: "ghostty" }), null);
-  assert.equal(hookEvent({ ...raw, hook_event_name: "SessionEnd" }, { pid: 100 }, env).event, "SessionEnd");
+  const end = hookEvent({ ...raw, hook_event_name: "SessionEnd" }, { pid: 100 }, env);
+  assert.equal(end.event, "SessionEnd");
 });
 
 test("desktop sessions take a key on their first prompt and keep it while the app stops them", () => {
   const sessions = new Sessions();
+
+  // Claude Desktop's spare sessions start without a prompt and don't take a key.
   assert.equal(sessions.receive(desktopEvent("SessionStart", 100)), false);
   assert.equal(sessions.slots()[0], null);
   assert.equal(sessions.receive(desktopEvent("UserPromptSubmit", 200)), true);
   sessions.receive(desktopEvent("Stop", 300));
+
+  // The app stops the session's process: the key stays, with its last state.
   assert.equal(sessions.receive(desktopEvent("SessionEnd", 400)), true);
   assert.equal(sessions.slots()[0].state, "complete");
-  assert.equal(sessions.slots()[0].stopped, 400);
-  assert.deepEqual(sessions.status()[0], { name: "project · desktop-", state: "complete", tty: null, app: "desktop", stopped: true });
-  // The app resumes the session in a new process; the key and its state stay.
+  assert.equal(sessions.slots()[0].stoppedAt, 400);
+  assert.deepEqual(sessions.status()[0], {
+    name: "project · desktop-", state: "complete", tty: null, app: "desktop", stopped: true,
+  });
+
+  // The app resumes the session in a new process: the key and its state stay.
   const resumed = { ...desktopOwner, pid: 201 };
   assert.equal(sessions.receive(desktopEvent("SessionStart", 500, resumed)), true);
   assert.equal(sessions.slots()[0].state, "complete");
-  assert.equal(sessions.slots()[0].stopped, undefined);
+  assert.equal(sessions.slots()[0].stoppedAt, undefined);
+  // Events from the old process are ignored from then on.
   assert.equal(sessions.receive(desktopEvent("PermissionRequest", 600, desktopOwner)), false);
   assert.equal(sessions.receive(desktopEvent("PermissionRequest", 600, resumed)), true);
+
   // A session whose process ended without SessionEnd is stopped, not removed.
-  const dead = { ...desktopOwner, pid: 2 ** 22 + 12345 };
-  sessions.receive(desktopEvent("UserPromptSubmit", 700, dead, "desktop-2"));
+  const exited = { ...desktopOwner, pid: 2 ** 22 + 12345 };
+  sessions.receive(desktopEvent("UserPromptSubmit", 700, exited, "desktop-2"));
   sessions.prune(800);
-  assert.equal(sessions.items.get("desktop-2").stopped, 800);
+  assert.equal(sessions.items.get("desktop-2").stoppedAt, 800);
 });
 
 test("a stopped desktop session frees its key only once Claude Desktop archives or deletes it", async () => {
   const sessions = new Sessions();
   sessions.receive(desktopEvent("UserPromptSubmit", 100));
   sessions.receive(desktopEvent("SessionEnd", 1000));
-  const read = (state) => async (id) => { read.calls.push(id); return state; };
-  read.calls = [];
-  assert.equal(await sessions.releaseArchived(read("archived"), 2500), false);
-  assert.deepEqual(read.calls, []);
-  for (const state of ["active", "unknown"]) assert.equal(await sessions.releaseArchived(read(state), 3000), false);
-  assert.deepEqual(read.calls, ["local_99c57292-aaaa", "local_99c57292-aaaa"]);
-  assert.equal(await sessions.releaseArchived(read("archived"), 3000), true);
+
+  // Within two seconds of SessionEnd the session file isn't read: archiving hasn't been written yet.
+  const early = fakeSessionFiles("archived");
+  assert.equal(await sessions.releaseArchived(early.readState, 2500), false);
+  assert.deepEqual(early.read, []);
+
+  // An active or unreadable session file keeps the key.
+  for (const state of ["active", "unknown"]) {
+    const files = fakeSessionFiles(state);
+    assert.equal(await sessions.releaseArchived(files.readState, 3000), false);
+    assert.deepEqual(files.read, [desktopId]);
+  }
+
+  // An archived or deleted session frees it.
+  assert.equal(await sessions.releaseArchived(fakeSessionFiles("archived").readState, 3000), true);
   assert.equal(sessions.slots()[0], null);
   sessions.receive(desktopEvent("UserPromptSubmit", 4000));
   sessions.receive(desktopEvent("SessionEnd", 5000));
-  assert.equal(await sessions.releaseArchived(read("missing"), 7000), true);
+  assert.equal(await sessions.releaseArchived(fakeSessionFiles("missing").readState, 7000), true);
+
   // A running desktop session is never checked.
   sessions.receive(desktopEvent("UserPromptSubmit", 8000));
-  read.calls = [];
-  assert.equal(await sessions.releaseArchived(read("archived"), 99999), false);
-  assert.deepEqual(read.calls, []);
+  const running = fakeSessionFiles("archived");
+  assert.equal(await sessions.releaseArchived(running.readState, 99999), false);
+  assert.deepEqual(running.read, []);
 });
 
 test("Claude Desktop session files report active, archived and deleted sessions", async (t) => {
@@ -170,6 +206,7 @@ test("Claude Desktop session files report active, archived and deleted sessions"
   await writeFile(join(folder, "local_active.json"), JSON.stringify({ isArchived: false }));
   await writeFile(join(folder, "local_archived.json"), JSON.stringify({ isArchived: true }));
   await writeFile(join(folder, "local_broken.json"), "{");
+
   assert.equal(await desktopSessionState("local_active", base), "active");
   assert.equal(await desktopSessionState("local_archived", base), "archived");
   assert.equal(await desktopSessionState("local_gone", base), "missing");
@@ -179,22 +216,38 @@ test("Claude Desktop session files report active, archived and deleted sessions"
 });
 
 test("Claude Desktop sessions open through its links and then come to the front", async () => {
-  const calls = [];
-  const execute = async (...args) => { calls.push(args.slice(0, 2)); };
-  const lookups = [];
-  const session = { app: "desktop", desktopId: "local_99c57292-aaaa", owner: desktopOwner, cwd: "/Users/me/my project" };
-  await focusSession(session, async (pid) => { lookups.push(pid); }, execute);
-  await newSession(session, async (pid) => { lookups.push(pid); }, execute);
-  await newSession({ ...session, cwd: "/Users/me/Library/Application Support/Claude/scratch-workspaces/a/b/scratch-1" }, undefined, execute);
+  const commands = [];
+  const execute = async (path, args) => {
+    commands.push([path, args]);
+  };
+  const ownerLookups = [];
+  const lookupOwner = async (pid) => {
+    ownerLookups.push(pid);
+  };
+  const session = { app: "desktop", desktopId, owner: desktopOwner, cwd: "/Users/me/my project" };
+  const scratch = "/Users/me/Library/Application Support/Claude/scratch-workspaces/a/b/scratch-1";
+
+  await focusSession(session, lookupOwner, execute);
+  await newSession(session, lookupOwner, execute);
+  await newSession({ ...session, cwd: scratch }, lookupOwner, execute);
+
   const activate = ["/usr/bin/open", ["-b", "com.anthropic.claudefordesktop"]];
-  assert.deepEqual(calls, [
-    ["/usr/bin/open", ["claude://code/continue?session=local_99c57292-aaaa"]], activate,
+  assert.deepEqual(commands, [
+    ["/usr/bin/open", [`claude://code/continue?session=${desktopId}`]], activate,
     ["/usr/bin/open", ["claude://code/new?folder=%2FUsers%2Fme%2Fmy%20project"]], activate,
+    // A session in Claude Desktop's scratch folder opens the new-session page without a folder.
     ["/usr/bin/open", ["claude://code/new"]], activate,
   ]);
   // A stopped session's process is gone, so focusing doesn't check it: the link resumes the session.
-  assert.deepEqual(lookups, []);
-  await assert.rejects(focusSession({ ...session, desktopId: "x" }, undefined, execute), /no session ID/);
-  await assert.rejects(focusSession(session, undefined, async () => { throw new Error("no app"); }),
-    (error) => error.message === "Could not open the Claude Code session in Claude Desktop." && error.cause.message === "no app");
+  assert.deepEqual(ownerLookups, []);
+
+  await assert.rejects(focusSession({ ...session, desktopId: "x" }, lookupOwner, execute), /no session ID/);
+  const failing = async () => {
+    throw new Error("no app");
+  };
+  await assert.rejects(focusSession(session, lookupOwner, failing), (error) => {
+    assert.equal(error.message, "Could not open the Claude Code session in Claude Desktop.");
+    assert.equal(error.cause.message, "no app");
+    return true;
+  });
 });

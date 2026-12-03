@@ -19,13 +19,13 @@ export class Device {
   revision = 0;
   refreshRevision = 0;
   instance = randomUUID();
+  // Layer types whose first-run setup this helper has already opened.
+  onboardingClaimed = new Set();
 
   constructor({ onChange, onKey }) {
     this.onChange = onChange;
     this.onKey = onKey;
   }
-
-  onboardingClaimed = new Set();
 
   async load() {
     this.settings = (await readPrivate(stateFile)) || {};
@@ -70,11 +70,14 @@ export class Device {
   }
 
   async markOnboardingShown(kind) {
-    if (!this.settings.onboarded?.[kind]) await this.save({ onboarded: { ...this.settings.onboarded, [kind]: true } });
+    if (this.settings.onboarded?.[kind]) return;
+    const onboarded = { ...this.settings.onboarded, [kind]: true };
+    await this.save({ onboarded });
   }
 
   get layersInstalled() {
-    return Object.fromEntries(LAYER_KINDS.map((kind) => [kind, this.settings.layers?.[kind] === true]));
+    const layers = this.settings.layers ?? {};
+    return { cli: layers.cli === true, desktop: layers.desktop === true };
   }
 
   get layerTarget() {
@@ -226,7 +229,10 @@ export class Device {
     try {
       const { deviceId, profileIndex } = target;
       const result = await this.input.addLayer({ deviceId, profileIndex, definition });
-      if (result?.added === true) await this.save({ layers: { ...this.settings.layers, [kind]: true } });
+      if (result?.added === true) {
+        const layers = { ...this.settings.layers, [kind]: true };
+        await this.save({ layers });
+      }
       return result;
     } finally {
       this.writing = false;
