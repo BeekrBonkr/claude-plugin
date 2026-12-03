@@ -113,7 +113,18 @@ Run `/worklouder:status` first. It shows the Input connection, the selected devi
 - **A session's key lights but can't be selected.** The session runs outside Terminal, iTerm2, Ghostty and Claude Desktop, or inside tmux or screen. See [Supported terminals and limitations](#supported-terminals-and-limitations).
 - **Model picker does nothing.** In a terminal, set Option to act as Meta, as described in [Controls](#controls). In Claude Desktop, select the **Claude-Desktop** layer: the CLI layer's shortcuts don't work there.
 - **A desktop key stays lit after you closed the session.** Only archiving or deleting a session frees its key; a session that's still in Claude Desktop's sidebar keeps it.
+- **"Port … is used by another app."** Another app took the port the helper listens on. Pick a free one, as described in [Change the helper port](#change-the-helper-port).
 - **"Could not start the local Work Louder helper."** Run the command again. If it keeps failing, report it at [feedback.worklouder.cc](https://feedback.worklouder.cc/) with the output of `/worklouder:status`.
+
+## Change the helper port
+
+The plugin's local helper listens on `127.0.0.1`. The port is chosen from the data folder path, between 40000 and 48999, and `/worklouder:status` shows it. If another app needs that port, choose a different one:
+
+- `/worklouder:port` shows the port in use and whether it's the default or your choice.
+- `/worklouder:port 45123` uses port 45123. Any port from 1024 to 65535 works.
+- `/worklouder:port default` goes back to the default.
+
+Outside Claude Code, run `scripts/worklouder port` with the same arguments from the plugin folder. A change stops the running helper, and the next Claude Code event starts it on the new port. Your choice is saved in `port.json` in the data folder and applies to Claude Code in the terminal and in Claude Desktop. Use the command instead of editing the file; if the file is invalid, commands report it rather than falling back to the default.
 
 ## What the plugin runs, stores and sends
 
@@ -123,7 +134,7 @@ Run `/worklouder:status` first. It shows the Input connection, the selected devi
 - **Terminal control.** Agent Keys, joystick switching and New Chat use AppleScript to select a tab by its TTY or open a new one in Terminal, iTerm2 or Ghostty. macOS asks before each app is controlled the first time.
 - **Claude Desktop.** For desktop sessions, the keys open `claude://code/` links with `open` and bring Claude Desktop to the front. The helper reads, but never changes, Claude Desktop's session records to learn when a session is archived or deleted.
 - **Network.** The plugin talks only to Input on your Mac. The one exception is the Node.js download from nodejs.org, which happens only when no Node.js 22.4 or later is on your `PATH`. When Claude Code installs the plugin, it may also install the pinned InputKit version from the npm registry because the plugin includes `package-lock.json`; the plugin already ships the same version.
-- **Stored files.** Saved pairing and device selection use a private file in `~/Library/Application Support/Work Louder/Claude Code`. A downloaded Node.js is kept in its `runtime` folder. Uninstalling the plugin doesn't remove that folder; `/worklouder:status` shows which Node.js the plugin uses, and you can delete the folder after uninstalling.
+- **Stored files.** Saved pairing and device selection use a private file in `~/Library/Application Support/Work Louder/Claude Code`; a port you choose is saved next to it in `port.json`. A downloaded Node.js is kept in its `runtime` folder. Uninstalling the plugin doesn't remove that folder; `/worklouder:status` shows which Node.js the plugin uses, and you can delete the folder after uninstalling.
 
 ## Develop
 
