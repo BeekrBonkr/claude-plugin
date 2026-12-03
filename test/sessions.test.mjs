@@ -234,7 +234,11 @@ test("Claude Desktop session files report active, archived and deleted sessions"
   assert.equal(await desktopSessionState("local_gone", base), "missing");
   assert.equal(await desktopSessionState("local_broken", base), "unknown");
   assert.equal(await desktopSessionState("../account", base), "unknown");
-  assert.equal(await desktopSessionState("local_active", join(base, "absent")), "missing");
+  // Without Claude Desktop's session folders the answer is unknown, so no key is freed.
+  assert.equal(await desktopSessionState("local_active", join(base, "absent")), "unknown");
+  const empty = join(base, "empty");
+  await mkdir(join(empty, "account"), { recursive: true });
+  assert.equal(await desktopSessionState("local_active", empty), "unknown");
 });
 
 test("Claude Desktop sessions open through its links and then come to the front", async () => {

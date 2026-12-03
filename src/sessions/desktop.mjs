@@ -20,15 +20,23 @@ async function listFolders(path) {
 }
 
 // Claude Desktop keeps each Code session in <account>/<organization>/<desktopId>.json.
-// Returns the file's text, or null when no folder has it.
-async function readDesktopSessionFile(base, desktopId) {
+async function listOrganizationFolders(base) {
+  const folders = [];
   for (const account of await listFolders(base)) {
     for (const organization of await listFolders(join(base, account))) {
-      try {
-        return await readFile(join(base, account, organization, `${desktopId}.json`), "utf8");
-      } catch (error) {
-        if (error.code !== "ENOENT") throw error;
-      }
+      folders.push(join(base, account, organization));
+    }
+  }
+  return folders;
+}
+
+// Returns the session file's text, or null when no organization folder has it.
+async function readDesktopSessionFile(folders, desktopId) {
+  for (const folder of folders) {
+    try {
+      return await readFile(join(folder, `${desktopId}.json`), "utf8");
+    } catch (error) {
+      if (error.code !== "ENOENT") throw error;
     }
   }
   return null;
@@ -36,11 +44,16 @@ async function readDesktopSessionFile(base, desktopId) {
 
 // Reads Claude Desktop's own record of a session. Returns "active", "archived", "missing", or
 // "unknown" when the record can't be read right now, for example while the app rewrites it.
+// Only "archived" and "missing" free a key, so anything uncertain must be "unknown".
 export async function desktopSessionState(desktopId, base = DESKTOP_SESSIONS) {
   if (!isDesktopId(desktopId)) return "unknown";
   let text;
   try {
-    text = await readDesktopSessionFile(base, desktopId);
+    const folders = await listOrganizationFolders(base);
+    // No session folders at all means the app keeps its records elsewhere now, for example after
+    // an update, not that every session was deleted.
+    if (!folders.length) return "unknown";
+    text = await readDesktopSessionFile(folders, desktopId);
   } catch {
     return "unknown";
   }
